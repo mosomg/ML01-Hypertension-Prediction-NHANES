@@ -1,6 +1,8 @@
 # 03_clean.R
 # Merges the NHANES 2017-2018 files, defines the outcome and predictors, and saves
 # the analysis data set. Run after 01_download.R:  source("R/03_clean.R")
+# NOTE: this script writes analytic.rds WITHOUT the columns 'set' and 'fold'.
+# Always run 04_split.R straight afterwards.
 
 stopifnot("Run this from the project folder (the one containing packages.R)" =
             file.exists("packages.R"))
@@ -86,6 +88,8 @@ analytic_all <- d |>
     weight = WTMEC2YR, psu = SDMVPSU, strata = SDMVSTRA
   )
 
+# Waist must be complete (so the sample stays at 3,624 people), but it is NOT used
+# as a predictor in the models: r = 0.90 with BMI (decision 9 in the feasibility study).
 predictors <- c("age", "sex", "race", "education", "income_ratio", "bmi", "waist",
                 "cholesterol", "sleep", "vigorous_days", "smoking", "alcohol",
                 "diabetes")
@@ -115,4 +119,5 @@ dir.create("data/processed", recursive = TRUE, showWarnings = FALSE)
 saveRDS(a, "data/processed/analytic.rds")
 write.csv(a, "data/processed/analytic.csv", row.names = FALSE)
 write.csv(n_flow, "data/processed/n_flow.csv", row.names = FALSE)
+saveRDS(analytic_all, "data/processed/adults_all.rds")   # all adults, before the complete-case filter
 message("Saved to data/processed/")
