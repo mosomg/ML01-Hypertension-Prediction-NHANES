@@ -1,0 +1,133 @@
+---
+title: "Predicting Hypertension from NHANES 2017 to 2018"
+subtitle: "Applied Machine Learning and Predictive Modelling 1, HS26"
+author: "Michele Mogos, [Name 2], [Name 3]"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+  pdf_document:
+    toc: true
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, out.width = "90%")
+library(knitr)
+
+# The report only READS files saved by the scripts; it never fits a model.
+show_table <- function(path, digits = 3) {
+  if (!file.exists(path)) return(asis_output(paste0("*Missing file: ", path, "*")))
+  kable(read.csv(path), digits = digits)
+}
+show_fig <- function(file) {
+  path <- file.path("results", "figures", file)
+  if (!file.exists(path)) return(asis_output(paste0("*Missing figure: ", path, "*")))
+  include_graphics(path)
+}
+```
+
+# Introduction
+
+*To be written.* Aim: predict diagnosed hypertension in US adults from demographic, lifestyle and basic laboratory variables, and compare a linear model, a binomial GLM, a GAM, a neural network and an SVM.
+
+# Data and preparation
+
+Data: NHANES 2017 to 2018 (CDC). Adults aged 20 and over with all model variables complete. The numbers at each step of the sample selection:
+
+```{r nflow}
+show_table("data/processed/n_flow.csv")
+```
+
+The 12 predictors are age, sex, race, education, income ratio, BMI, total cholesterol, sleep hours, vigorous activity days, smoking, alcohol and diabetes. The binary outcome is diagnosed hypertension; the linear model uses measured systolic blood pressure (log scale). The training and test split (80% / 20%, seed 2026) and the five cross-validation folds are fixed once and shared by all models.
+
+*Decisions and reasons: see the decision log in the feasibility document; to be turned into text here.*
+
+# Exploratory analysis
+
+```{r eda-cont}
+show_table("results/descriptive_continuous.csv")
+```
+
+```{r eda-fig1}
+show_fig("03_hypertension_vs_continuous.png")
+```
+
+```{r eda-fig2}
+show_fig("09_age_by_sex.png")
+```
+
+*Commentary to be written.*
+
+# Linear model
+
+The response is log systolic pressure (chosen because its residuals are closer to normal; see below).
+
+```{r lm-response}
+show_table("results/lm_response_comparison.csv")
+```
+
+```{r lm-qq}
+show_fig("17_lm_residual_qq.png")
+```
+
+```{r lm-cv}
+show_table("results/cv_lm_models.csv", digits = 4)
+```
+
+```{r lm-coef}
+show_table("results/coef_lm_base.csv", digits = 4)
+```
+
+*Interpretation to be written.*
+
+# Binomial GLM
+
+```{r glm-cv}
+show_table("results/cv_glm_models.csv", digits = 4)
+```
+
+```{r glm-coef}
+show_table("results/coef_glm_base.csv", digits = 3)
+```
+
+*Interpretation to be written.*
+
+# GAM
+
+*To be added by the GAM lead.*
+
+# Support vector machine
+
+*To be added by the SVM lead.*
+
+# Neural network
+
+*To be added by the neural network lead.*
+
+# Model comparison
+
+*To be added after the final comparison script (test set used once).*
+
+# Conclusions
+
+*To be written when all models are finished.*
+
+# Limitations
+
+*To be written.* To include: self-reported diagnosis, no medication or family history, no sleep apnoea measure, unweighted analysis, selection of complete cases.
+
+# Use of generative AI
+
+*To be written (one paragraph, required by the brief).*
+
+# Who led which model
+
+| Model | Lead |
+|---|---|
+| Linear model and binomial GLM | Michele Mogos |
+| GAM | [Name] |
+| SVM | [Name] |
+| Neural network | [Name] |
