@@ -1,0 +1,7 @@
+.Rhistory
+.RData
+.Rproj.user/
+report_cache/
+report_files/
+.DS_Store
+Thumbs.db
