@@ -1,0 +1,183 @@
+== DEMO_J: 9254 rows, 46 columns
+   SEQN      Respondent sequence number                                 NA = 0
+   RIDAGEYR  Age in years at screening                                  NA = 0
+   RIAGENDR  Gender                                                     NA = 0
+   RIDRETH1  Race/Hispanic origin                                       NA = 0
+   RIDRETH3  Race/Hispanic origin w/ NH Asian                           NA = 0
+   DMDEDUC2  Education level - Adults 20+                               NA = 3685
+   INDFMPIR  Ratio of family income to poverty                          NA = 1231
+   WTMEC2YR  Full sample 2 year MEC exam weight                         NA = 0
+   SDMVPSU   Masked variance pseudo-PSU                                 NA = 0
+   SDMVSTRA  Masked variance pseudo-stratum                             NA = 0
+   values of RIAGENDR:
+      
+         1    2 
+      4557 4697 
+   values of RIDRETH1:
+      
+         1    2    3    4    5 
+      1367  820 3150 2115 1802 
+   values of RIDRETH3:
+      
+         1    2    3    4    6    7 
+      1367  820 3150 2115 1168  634 
+   values of DMDEDUC2:
+      
+         1    2    3    4    5    7    9 <NA> 
+       479  638 1325 1778 1336    2   11 3685 
+
+== BPQ_J: 6161 rows, 11 columns
+   SEQN      Respondent sequence number                                 NA = 0
+   BPQ020    Ever told you had high blood pressure                      NA = 0
+   values of BPQ020:
+      
+         1    2    9 
+      2137 4014   10 
+
+== BPXO_J: 7132 rows, 13 columns
+   SEQN      Respondent sequence number                                 NA = 0
+   BPXOSY1   Systolic - 1st oscillometric reading                       NA = 989
+   BPXOSY2   Systolic - 2nd oscillometric reading                       NA = 1009
+   BPXOSY3   Systolic - 3rd oscillometric reading                       NA = 1038
+   BPXODI1   Diastolic - 1st oscillometric reading                      NA = 989
+   BPXODI2   Diastolic - 2nd oscillometric reading                      NA = 1009
+   BPXODI3   Diastolic - 3rd oscillometric reading                      NA = 1038
+
+== BMX_J: 8704 rows, 21 columns
+   SEQN      Respondent sequence number                                 NA = 0
+   BMXBMI    Body Mass Index (kg/m**2)                                  NA = 699
+   BMXWAIST  Waist Circumference (cm)                                   NA = 1103
+
+== TCHOL_J: 7435 rows, 3 columns
+   SEQN      Respondent Sequence Number                                 NA = 0
+   LBXTC     Total Cholesterol (mg/dL)                                  NA = 697
+
+== SLQ_J: 6161 rows, 11 columns
+   SEQN      Respondent sequence number                                 NA = 0
+   SLD012    Sleep hours - weekdays or workdays                         NA = 48
+   SLD013    Sleep hours - weekends                                     NA = 57
+   values of SLD012:
+      
+         2    3  3.5    4  4.5    5  5.5    6  6.5    7  7.5    8  8.5    9  9.5   10 10.5   11 11.5   12 12.5   13 13.5   14 <NA> 
+        27   37   23  107   50  229  132  513  378  965  557 1173  423  732  177  276   68  136   19   50    5   22    1   13   48 
+
+== PAQ_J: 5856 rows, 17 columns
+   SEQN      Respondent sequence number                                 NA = 0
+   PAQ650    Vigorous recreational activities                           NA = 0
+   PAQ655    Days vigorous recreational activities                      NA = 4422
+   values of PAQ650:
+      
+         1    2 
+      1434 4422 
+   values of PAQ655:
+      
+         1    2    3    4    5    6    7   99 <NA> 
+       163  269  385  264  207   72   73    1 4422 
+
+== SMQ_J: 6724 rows. All variables:
+   SEQN      Respondent sequence number
+   SMQ020    Smoked at least 100 cigarettes in life
+   SMD030    Age started smoking cigarettes regularly
+   SMQ040    Do you now smoke cigarettes?
+   SMQ050Q   How long since quit smoking cigarettes
+   SMQ050U   Unit of measure (day/week/month/year)
+   SMD057    # cigarettes smoked per day when quit
+   SMQ078    How soon after waking do you smoke
+   SMD641    # days smoked cigs during past 30 days
+   SMD650    Avg # cigarettes/day during past 30 days
+   SMD093    May I please see the pack of cigarettes
+   SMDUPCA   Cig 12-digit Universal Product Code-UPC
+   SMD100BR  Cigarette Brand/sub-brand
+   SMD100FL  Cigarette Filter type
+   SMD100MN  Cigarette Menthol indicator
+   SMD100LN  Cigarette Length
+   SMD100TR  FTC Tar Content
+   SMD100NI  FTC Nicotine Content
+   SMD100CO  FTC Carbon Monoxide Content
+   SMQ621    Cigarettes smoked in entire life
+   SMD630    Age first smoked whole cigarette
+   SMQ661    Brand of cigarettes smoked past 30 days
+   SMQ665A   Marlboro variety
+   SMQ665B   Camel variety
+   SMQ665C   Newport variety
+   SMQ665D   Other brand
+   SMQ670    Tried to quit smoking
+   SMQ848    # times stopped smoking cigarettes
+   SMQ852Q   How long were you able to stop smoking
+   SMQ852U   Unit of measure (day/week/month/year)
+   SMQ890    Ever smoked a cigar even 1 time?
+   SMQ895    How many days smoked a cigar?
+   SMQ900    Ever used an e-cigarette?
+   SMQ905    How many days used an e-cigarette?
+   SMQ910    Ever used smokeless tobacco?
+   SMQ915    How many days used smokeless tobacco?
+   SMAQUEX2  Questionnaire Mode Flag
+
+== ALQ_J: 5533 rows. All variables:
+   SEQN      Respondent sequence number
+   ALQ111    Ever had a drink of any kind of alcohol
+   ALQ121    Past 12 mo how often have alcohol drink
+   ALQ130    Avg # alcohol drinks/day - past 12 mos
+   ALQ142    # days have 4 or 5 drinks/past 12 mos
+   ALQ270    # times 4-5 drinks in 2 hrs/past 12 mos
+   ALQ280    # times 8+ drinks in 1 day/past 12 mos
+   ALQ290    # times 12+ drinks in 1 day/past 12 mos
+   ALQ151    Ever have 4/5 or more drinks every day?
+   ALQ170    Past 30 days # times 4-5 drinks on an oc
+
+== DIQ_J: 8897 rows. All variables:
+   SEQN      Respondent sequence number
+   DIQ010    Doctor told you have diabetes
+   DID040    Age when first told you had diabetes
+   DIQ160    Ever told you have prediabetes
+   DIQ170    Ever told have health risk for diabetes
+   DIQ172    Feel could be at risk for diabetes
+   DIQ175A   Family history
+   DIQ175B   Overweight
+   DIQ175C   Age
+   DIQ175D   Poor diet
+   DIQ175E   Race
+   DIQ175F   Had a baby weighed over 9 lbs. at birth
+   DIQ175G   Lack of physical activity
+   DIQ175H   High blood pressure
+   DIQ175I   High blood sugar
+   DIQ175J   High cholesterol
+   DIQ175K   Hypoglycemic
+   DIQ175L   Extreme hunger
+   DIQ175M   Tingling/numbness in hands or feet
+   DIQ175N   Blurred vision
+   DIQ175O   Increased fatigue
+   DIQ175P   Anyone could be at risk
+   DIQ175Q   Doctor warning
+   DIQ175R   Other, specify
+   DIQ175S   Gestational diabetes
+   DIQ175T   Frequent urination
+   DIQ175U   Thirst
+   DIQ175V   Craving for sweet/eating a lot of sugar
+   DIQ175W   Medication
+   DIQ175X   Polycystic ovarian syndrome
+   DIQ180    Had blood tested past three years
+   DIQ050    Taking insulin now
+   DID060    How long taking insulin
+   DIQ060U   Unit of measure (month/year)
+   DIQ070    Take diabetic pills to lower blood sugar
+   DIQ230    How long ago saw a diabetes specialist
+   DIQ240    Is there one Dr you see for diabetes
+   DID250    Past year how many times seen doctor
+   DID260    How often check blood for glucose/sugar
+   DIQ260U   Unit of measure (day/week/month/year)
+   DIQ275    Past year Dr checked for A1C
+   DIQ280    What was your last A1C level
+   DIQ291    What does Dr say A1C should be
+   DIQ300S   What was your recent SBP
+   DIQ300D   What was your recent DBP
+   DID310S   What does Dr say SBP should be
+   DID310D   What does Dr say DBP should be
+   DID320    What was most recent LDL number
+   DID330    What does Dr say LDL should be
+   DID341    Past year times Dr check feet for sores
+   DID350    How often do you check your feet
+   DIQ350U   Unit of measure (day/week/month/year)
+   DIQ360    Last time had pupils dilated for exam
+   DIQ080    Diabetes affected eyes/had retinopathy
+
