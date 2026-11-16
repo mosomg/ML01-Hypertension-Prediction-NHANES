@@ -1,0 +1,22 @@
+"variable","level","n","share_hypertension"
+"sex","Female",1463,0.358851674641148
+"sex","Male",1436,0.398328690807799
+"race","Mexican American",360,0.236111111111111
+"race","NH Asian",389,0.303341902313625
+"race","NH Black",630,0.484126984126984
+"race","NH White",1127,0.402839396628216
+"race","Other Hispanic",247,0.336032388663968
+"race","Other/multiracial",146,0.356164383561644
+"education","9-11th grade",332,0.403614457831325
+"education","Below 9th grade",181,0.370165745856354
+"education","College graduate+",731,0.332421340629275
+"education","High school/GED",691,0.393632416787265
+"education","Some college/AA",964,0.395228215767635
+"smoking","Current",515,0.330097087378641
+"smoking","Former",730,0.505479452054794
+"smoking","Never",1654,0.337363966142684
+"alcohol","Light",1278,0.352112676056338
+"alcohol","None",873,0.438717067583047
+"alcohol","Regular",748,0.352941176470588
+"diabetes","No",2434,0.317584223500411
+"diabetes","Yes",465,0.696774193548387
