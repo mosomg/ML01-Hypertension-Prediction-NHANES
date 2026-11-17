@@ -1,10 +1,12 @@
 # 05b_report_figures.R
-# Polished figures for the report (curated set). Reads the frozen model data
-# and writes to results/figures/report/. Run from the project folder.
+# Polished figures and Table 1 for the report (curated set). Reads the frozen
+# model data and writes to results/figures/report/ and results/table1.csv.
+# Run from the project folder:  source("R/05b_report_figures.R")
 
 stopifnot("Run this from the project folder (the one containing packages.R)" =
             file.exists("packages.R"))
 source("R/00_theme.R")
+source("R/functions.R")   # defines PREDICTORS
 library(dplyr)
 library(tidyr)
 
@@ -16,8 +18,18 @@ n_train <- format(nrow(train), big.mark = ",")
 overall <- mean(train$hypertension)
 caption_base <- paste0("NHANES 2017-2018, training rows (n = ", n_train, "). ")
 
-# Wraps long titles so they fit on the page
+# Wraps long titles and captions so they fit on the page
 wrap_text <- function(x, width = 70) paste(strwrap(x, width), collapse = "\n")
+
+# Wilson 95% confidence interval for a share k / n
+wilson_lo <- function(k, n, z = 1.96) {
+  p <- k / n
+  (p + z^2 / (2 * n) - z * sqrt(p * (1 - p) / n + z^2 / (4 * n^2))) / (1 + z^2 / n)
+}
+wilson_hi <- function(k, n, z = 1.96) {
+  p <- k / n
+  (p + z^2 / (2 * n) + z * sqrt(p * (1 - p) / n + z^2 / (4 * n^2))) / (1 + z^2 / n)
+}
 
 # ---- Figure 1: hypertension by age and sex -----------------------------------
 p1 <- ggplot(train, aes(age, hypertension, colour = sex, fill = sex)) +
@@ -61,14 +73,6 @@ save_fig(p2, "fig_distributions_by_outcome.png", width = 9, height = 5.5)
 # ---- Figure 3: prevalence by group with 95% confidence intervals -------------
 cats <- c(sex = "Sex", race = "Race/ethnicity", education = "Education",
           smoking = "Smoking", alcohol = "Alcohol", diabetes = "Diabetes")
-wilson_lo <- function(k, n, z = 1.96) {
-  p <- k / n
-  (p + z^2 / (2 * n) - z * sqrt(p * (1 - p) / n + z^2 / (4 * n^2))) / (1 + z^2 / n)
-}
-wilson_hi <- function(k, n, z = 1.96) {
-  p <- k / n
-  (p + z^2 / (2 * n) + z * sqrt(p * (1 - p) / n + z^2 / (4 * n^2))) / (1 + z^2 / n)
-}
 prev <- bind_rows(lapply(seq_along(cats), function(i) {
   v <- names(cats)[i]
   train |>
@@ -118,3 +122,199 @@ p4 <- ggplot(train, aes(outcome, sbp, fill = outcome)) +
     caption = paste0(caption_base, "Mean of the available oscillometric readings.")
   )
 save_fig(p4, "fig_sbp_by_diagnosis.png", width = 7, height = 5.5)
+
+# ---- Figure 5: hypertension by BMI within age bands --------------------------
+train$age_band <- cut(train$age, breaks = c(19, 39, 59, Inf),
+                      labels = c("20-39", "40-59", "60 and over"))
+p5 <- ggplot(train, aes(bmi, hypertension, colour = age_band, fill = age_band)) +
+  geom_smooth(method = "gam", formula = y ~ s(x, bs = "cs"),
+              method.args = list(family = binomial),
+              linewidth = 1.1, alpha = 0.15) +
+  scale_colour_viridis_d(end = 0.85) +
+  scale_fill_viridis_d(end = 0.85) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  labs(
+    title    = wrap_text("Higher BMI goes with more diagnosed hypertension in every age band", 65),
+    subtitle = wrap_text("Age sets the level; within each band the curve rises and levels off at high BMI, where few people are and the bands widen", 85),
+    x = "BMI (kg/m2)", y = "Probability of diagnosed hypertension",
+    colour = "Age band", fill = "Age band",
+    caption = paste0(caption_base, "Smoother: binomial GAM with 95% band.")
+  )
+save_fig(p5, "fig_bmi_by_age_band.png")
+
+# ---- Figure 6: hypertension by days of vigorous activity ---------------------
+vig <- train |>
+  group_by(days = vigorous_days) |>
+  summarise(n = n(), k = sum(hypertension), .groups = "drop") |>
+  mutate(p = k / n, lo = wilson_lo(k, n), hi = wilson_hi(k, n))
+share_zero <- mean(train$vigorous_days == 0)
+r_age_vig  <- cor(train$age, train$vigorous_days, method = "spearman")
+
+p6 <- ggplot(vig, aes(days, p)) +
+  geom_pointrange(aes(ymin = lo, ymax = hi),
+                  colour = PAL_OUTCOME[["Hypertension"]], size = 0.5) +
+  geom_text(aes(y = hi, label = paste0("n=", n)), vjust = -0.8, size = 3,
+            colour = "grey30") +
+  scale_x_continuous(breaks = 0:7) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 0.8)) +
+  labs(
+    title    = wrap_text("Diagnosed hypertension is highest among adults with no vigorous activity", 65),
+    subtitle = wrap_text(sprintf("%.0f%% of adults report zero days. Unadjusted shares: older adults are less active (Spearman %.2f with age), so age explains part of the pattern",
+                                 100 * share_zero, r_age_vig), 85),
+    x = "Days of vigorous recreational activity per week",
+    y = "Share with diagnosed hypertension",
+    caption = paste0(caption_base, "95% confidence intervals.")
+  )
+save_fig(p6, "fig_vigorous_days.png", height = 5)
+
+# ---- Figure 7: hypertension by sleep duration --------------------------------
+train$sleep_band <- cut(train$sleep, breaks = c(-Inf, 6, 7, 8, 9, Inf),
+                        right = FALSE,
+                        labels = c("under 6", "6 to 6.9", "7 to 7.9",
+                                   "8 to 8.9", "9 or more"))
+slp <- train |>
+  group_by(band = sleep_band) |>
+  summarise(n = n(), k = sum(hypertension), .groups = "drop") |>
+  mutate(p = k / n, lo = wilson_lo(k, n), hi = wilson_hi(k, n))
+
+p7 <- ggplot(slp, aes(band, p)) +
+  geom_hline(yintercept = overall, linetype = "dashed", colour = "grey50") +
+  geom_pointrange(aes(ymin = lo, ymax = hi),
+                  colour = PAL_OUTCOME[["Hypertension"]], size = 0.5) +
+  geom_text(aes(y = hi, label = paste0("n=", n)), vjust = -0.8, size = 3,
+            colour = "grey30") +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 0.8)) +
+  labs(
+    title    = "Sleep duration shows only a faint U shape",
+    subtitle = paste0("Dashed line: overall share (", round(100 * overall), "%). Unadjusted; most intervals include the overall share"),
+    x = "Usual sleep on workdays (hours)",
+    y = "Share with diagnosed hypertension",
+    caption = paste0(caption_base, "95% confidence intervals.")
+  )
+save_fig(p7, "fig_sleep.png")
+
+# ---- Figure 8: hypertension by age and diabetes ------------------------------
+PAL_DIABETES <- c(No = "#999999", Yes = "#E69F00")
+p8 <- ggplot(train, aes(age, hypertension, colour = diabetes, fill = diabetes)) +
+  geom_smooth(method = "gam", formula = y ~ s(x, bs = "cs"),
+              method.args = list(family = binomial),
+              linewidth = 1.2, alpha = 0.18) +
+  scale_colour_manual(values = PAL_DIABETES) +
+  scale_fill_manual(values = PAL_DIABETES) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  labs(
+    title    = "The diabetes gap is largest in middle age",
+    subtitle = wrap_text("Cross-validation did not support an age-by-diabetes interaction in the models, so the models keep a single diabetes effect", 85),
+    x = "Age (years)", y = "Probability of diagnosed hypertension",
+    colour = "Diabetes", fill = "Diabetes",
+    caption = wrap_text(paste0(caption_base, "Smoother: binomial GAM with 95% band. Few people with diabetes are under 30, so the band is wide there."), 100)
+  )
+save_fig(p8, "fig_age_by_diabetes.png")
+
+# ---- Figure 9: correlations between the numeric variables --------------------
+num <- c(age = "Age", bmi = "BMI", waist = "Waist", cholesterol = "Cholesterol",
+         income_ratio = "Income ratio", sleep = "Sleep",
+         vigorous_days = "Vigorous days", sbp = "Systolic BP")
+cm <- cor(train[names(num)], method = "spearman")
+cl <- as.data.frame(as.table(cm))
+names(cl) <- c("x", "y", "r")
+cl$x <- factor(cl$x, levels = names(num), labels = unname(num))
+cl$y <- factor(cl$y, levels = rev(names(num)), labels = rev(unname(num)))
+
+p9 <- ggplot(cl, aes(x, y, fill = r)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = sprintf("%.2f", r)), size = 3) +
+  scale_fill_gradient2(low = "#0072B2", mid = "white", high = "#D55E00",
+                       limits = c(-1, 1), name = "Spearman") +
+  coord_fixed() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1),
+        panel.grid = element_blank()) +
+  labs(
+    title    = "Correlations between the numeric variables",
+    subtitle = wrap_text(sprintf("Waist circumference and BMI: Spearman %.2f, so waist is not used as a predictor",
+                                 cm["bmi", "waist"]), 90),
+    x = NULL, y = NULL,
+    caption = caption_base
+  )
+save_fig(p9, "fig_correlations.png", width = 7, height = 6.5)
+
+# ---- Figure 10a: sample selection --------------------------------------------
+flow <- read.csv("data/processed/n_flow.csv")
+flow$step <- sub("13 predictors", "model variables (12 predictors plus waist)",
+                 flow$step)
+flow$step <- factor(flow$step, levels = rev(flow$step))
+
+p10a <- ggplot(flow, aes(n, step)) +
+  geom_col(fill = "#56B4E9", width = 0.7) +
+  geom_text(aes(label = format(n, big.mark = ",")), hjust = -0.15, size = 3.5) +
+  scale_x_continuous(labels = scales::comma,
+                     expand = expansion(mult = c(0, 0.12))) +
+  scale_y_discrete(labels = function(x) vapply(x, function(s)
+    paste(strwrap(s, 38), collapse = "\n"), character(1))) +
+  labs(
+    title    = "From all participants to the final sample",
+    subtitle = "Number of people remaining after each selection step",
+    x = "Number of people", y = NULL,
+    caption = "NHANES 2017-2018."
+  )
+save_fig(p10a, "fig_sample_selection.png", width = 8, height = 4)
+
+# ---- Figure 10b: missing values by variable ----------------------------------
+adults <- readRDS("data/processed/adults_all.rds")
+mv <- intersect(c(PREDICTORS, "waist", "sbp", "hypertension"), names(adults))
+miss <- data.frame(variable = mv,
+                   pct = vapply(mv, function(v) 100 * mean(is.na(adults[[v]])),
+                                numeric(1)))
+miss$variable <- factor(miss$variable, levels = miss$variable[order(miss$pct)])
+
+p10b <- ggplot(miss, aes(pct, variable)) +
+  geom_col(fill = "#56B4E9", width = 0.7) +
+  geom_text(aes(label = sprintf("%.1f%%", pct)), hjust = -0.15, size = 3.5) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.12))) +
+  labs(
+    title    = "Share of missing values by variable",
+    subtitle = wrap_text(sprintf("%s adults in the cleaned file; %s have every model variable complete",
+                                 format(nrow(adults), big.mark = ","),
+                                 format(nrow(d), big.mark = ",")), 80),
+    x = "Missing (%)", y = NULL,
+    caption = "NHANES 2017-2018, adults aged 20 and over."
+  )
+save_fig(p10b, "fig_missingness.png", width = 7, height = 5)
+
+# ---- Table 1: descriptive statistics by outcome (training rows) --------------
+fmt_mean_sd <- function(x) sprintf("%.1f (%.1f)", mean(x), sd(x))
+fmt_n_pct   <- function(k, n) sprintf("%d (%.0f%%)", k, 100 * k / n)
+y0 <- train$hypertension == 0
+y1 <- !y0
+
+t1_num <- c(age = "Age (years)", bmi = "BMI (kg/m2)", waist = "Waist (cm)",
+            cholesterol = "Total cholesterol (mg/dL)",
+            income_ratio = "Income-to-poverty ratio", sleep = "Sleep (hours)",
+            vigorous_days = "Vigorous activity (days per week)",
+            sbp = "Systolic pressure (mmHg)")
+
+n_row <- data.frame(Variable = "N", Level = "",
+                    `No hypertension` = as.character(sum(y0)),
+                    Hypertension = as.character(sum(y1)),
+                    Overall = as.character(nrow(train)),
+                    check.names = FALSE, stringsAsFactors = FALSE)
+num_rows <- do.call(rbind, lapply(names(t1_num), function(v) {
+  data.frame(Variable = t1_num[[v]], Level = "mean (SD)",
+             `No hypertension` = fmt_mean_sd(train[[v]][y0]),
+             Hypertension = fmt_mean_sd(train[[v]][y1]),
+             Overall = fmt_mean_sd(train[[v]]),
+             check.names = FALSE, stringsAsFactors = FALSE)
+}))
+cat_rows <- do.call(rbind, lapply(names(cats), function(v) {
+  do.call(rbind, lapply(levels(train[[v]]), function(l) {
+    in_l <- train[[v]] == l
+    data.frame(Variable = cats[[v]], Level = l,
+               `No hypertension` = fmt_n_pct(sum(in_l & y0), sum(y0)),
+               Hypertension = fmt_n_pct(sum(in_l & y1), sum(y1)),
+               Overall = fmt_n_pct(sum(in_l), nrow(train)),
+               check.names = FALSE, stringsAsFactors = FALSE)
+  }))
+}))
+table1 <- rbind(n_row, num_rows, cat_rows)
+write.csv(table1, "results/table1.csv", row.names = FALSE)
+message("Saved results/table1.csv")
