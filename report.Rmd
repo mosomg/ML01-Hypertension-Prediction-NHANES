@@ -1,7 +1,7 @@
 ---
 title: "Predicting Hypertension from NHANES 2017 to 2018"
 subtitle: "Applied Machine Learning and Predictive Modelling 1, HS26"
-author: "Michele Mogos, [Name 2], [Name 3]"
+author: "Michele Mogos, Esteban Pena"
 date: "`r format(Sys.Date(), '%d %B %Y')`"
 output:
   html_document:
@@ -10,19 +10,34 @@ output:
     number_sections: true
   pdf_document:
     toc: true
+    toc_depth: 2
     number_sections: true
-    extra_dependencies: ["float"]
+    extra_dependencies:
+      float: null
+      placeins: ["section"]
 ---
 
 ```{r setup, include=FALSE}
+# Figures: fig.pos "!htb" = here, top or bottom of a page, never alone on a page.
+# Small tables are pinned in place ("H"), because they are short.
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
-                      fig.align = "center", fig.pos = "H", out.width = "85%")
+                      fig.align = "center", fig.pos = "!htb", out.width = "75%")
 library(knitr)
 
 # The report only READS files saved by the scripts; it never fits a model.
-show_table <- function(path, digits = 3, ...) {
+latex_out <- knitr::is_latex_output()
+
+# Table helper. HTML and long tables: plain kable (as before).
+# Short tables in the PDF: booktabs, small font, kept in one piece, in place.
+kt <- function(x, ..., long = FALSE) {
+  if (!latex_out || long) return(kable(x, ...))
+  k <- kable(x, format = "latex", booktabs = TRUE, position = "H", ...)
+  asis_output(paste0("\\begingroup\\small\n", paste(k, collapse = "\n"),
+                     "\n\\endgroup\n"))
+}
+show_table <- function(path, digits = 3, long = FALSE, ...) {
   if (!file.exists(path)) return(asis_output(paste0("*Missing file: ", path, "*")))
-  kable(read.csv(path, check.names = FALSE), digits = digits, ...)
+  kt(read.csv(path, check.names = FALSE), digits = digits, long = long, ...)
 }
 show_fig <- function(file, dir = "results/figures/report") {
   path <- file.path(dir, file)
@@ -30,6 +45,12 @@ show_fig <- function(file, dir = "results/figures/report") {
   include_graphics(path)
 }
 fmt_p <- function(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
+```
+
+```{=latex}
+% PDF only: figures and tables may move, but never past the next subsection.
+\let\OldSubsection\subsection
+\renewcommand{\subsection}{\FloatBarrier\OldSubsection}
 ```
 
 # Introduction
@@ -42,13 +63,13 @@ fmt_p <- function(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
 
 The data come from the National Health and Nutrition Examination Survey (NHANES) 2017 to 2018, published by the US Centers for Disease Control and Prevention. We use adults aged 20 and over who have a measured blood pressure and complete values for all model variables. This leaves 3,624 of the 5,569 adults (65%).
 
-```{r fig-flow, fig.cap="Number of people remaining after each selection step."}
+```{r fig-flow, fig.cap="Number of people remaining after each selection step.", out.width="60%"}
 show_fig("fig_sample_selection.png")
 ```
 
 The largest losses come from missing blood pressure readings and incomplete variables. Systolic pressure is missing for 17.9% of adults, the income ratio for 14.2%, alcohol use for 12.4%, waist circumference and cholesterol for 11.3% each, and BMI for 7.1%.
 
-```{r fig-missing, fig.cap="Share of adults with a missing value, by variable."}
+```{r fig-missing, fig.cap="Share of adults with a missing value, by variable.", out.width="60%"}
 show_fig("fig_missingness.png")
 ```
 
@@ -58,20 +79,26 @@ The 1,945 excluded adults resemble the included ones in age, hypertension share 
 
 The outcome for the classifiers is diagnosed hypertension, taken from the question "Have you ever been told by a doctor that you have hypertension?". The linear model needs a continuous response, so it uses measured systolic blood pressure, the mean of the available oscillometric readings. We have 12 predictors:
 
-| Variable | Definition |
-|---|---|
-| Age | Years, adults 20 and over |
-| Sex | Male, Female |
-| Race and ethnicity | Six groups; non-Hispanic White is the reference |
-| Education | Five levels, from below 9th grade to college graduate or higher |
-| Income ratio | Family income divided by the poverty line (capped at 5 by NHANES) |
-| BMI | Body mass index, kg/m2 |
-| Total cholesterol | mg/dL |
-| Sleep | Usual hours of sleep on workdays |
-| Vigorous activity | Days per week (0 to 7) |
-| Smoking | Never, Former, Current |
-| Alcohol | None, Light, Regular |
-| Diabetes | No, Yes (told by a doctor) |
+```{r variables-table}
+vars <- data.frame(
+  Variable = c("Age", "Sex", "Race and ethnicity", "Education", "Income ratio",
+               "BMI", "Total cholesterol", "Sleep", "Vigorous activity",
+               "Smoking", "Alcohol", "Diabetes"),
+  Definition = c("Years, adults 20 and over",
+                 "Male, Female",
+                 "Six groups; non-Hispanic White is the reference",
+                 "Five levels, from below 9th grade to college graduate or higher",
+                 "Family income divided by the poverty line (capped at 5 by NHANES)",
+                 "Body mass index, kg/m2",
+                 "mg/dL",
+                 "Usual hours of sleep on workdays",
+                 "Days per week (0 to 7)",
+                 "Never, Former, Current",
+                 "None, Light, Regular",
+                 "No, Yes (told by a doctor)")
+)
+kt(vars, caption = "The 12 predictors.")
+```
 
 Waist circumference is kept in the data and must be present, but it is not used as a predictor because it is almost the same variable as BMI (see the correlation figure below).
 
@@ -85,7 +112,7 @@ All exploratory figures use the training rows only. Each is followed by what we 
 
 ## Two different responses
 
-```{r fig-sbp, fig.cap="Measured systolic pressure for adults with and without a diagnosis."}
+```{r fig-sbp, fig.cap="Measured systolic pressure for adults with and without a diagnosis.", out.width="60%"}
 show_fig("fig_sbp_by_diagnosis.png")
 ```
 
@@ -127,7 +154,7 @@ Sleep shows only a faint U shape, and most intervals include the overall share. 
 
 ## Categorical predictors
 
-```{r fig-prev, fig.cap="Share with diagnosed hypertension by group, with 95% confidence intervals."}
+```{r fig-prev, fig.cap="Share with diagnosed hypertension by group, with 95% confidence intervals.", out.width="65%"}
 show_fig("fig_prevalence_by_group.png")
 ```
 
@@ -141,7 +168,7 @@ The diabetes gap is largest between about 40 and 65 years and narrows at the end
 
 ## Relationships between the variables
 
-```{r fig-cor, fig.cap="Spearman correlations between the numeric variables."}
+```{r fig-cor, fig.cap="Spearman correlations between the numeric variables.", out.width="65%"}
 show_fig("fig_correlations.png")
 ```
 
@@ -150,7 +177,7 @@ Waist circumference and BMI have a Spearman correlation of 0.91. Using both woul
 ## Summary of the sample
 
 ```{r table1}
-show_table("results/table1.csv", caption = "Characteristics of the training rows by hypertension status. Mean (SD) or number (percent).")
+show_table("results/table1.csv", long = TRUE, caption = "Characteristics of the training rows by hypertension status. Mean (SD) or number (percent).")
 ```
 
 ## What the exploration decided
@@ -187,9 +214,9 @@ The extended model explains 28% of the variation in log pressure, against 25% fo
 ```{r lm-coef}
 lm_coef <- read.csv("results/coef_lm_base.csv")
 lm_coef$p_value <- fmt_p(lm_coef$p_value)
-kable(lm_coef, digits = c(0, 4, 4, 4, 0, 2),
-      col.names = c("Term", "Estimate (log scale)", "CI low", "CI high", "p-value", "% change"),
-      caption = "Base linear model. The last column is the percentage change in systolic pressure.")
+kt(lm_coef, digits = c(0, 4, 4, 4, 0, 2), long = TRUE,
+   col.names = c("Term", "Estimate (log scale)", "CI low", "CI high", "p-value", "% change"),
+   caption = "Base linear model. The last column is the percentage change in systolic pressure.")
 ```
 
 Each additional year of age raises systolic pressure by about 0.37%. Women have about 4% lower pressure than men in this model without interaction. Non-Hispanic Black adults are about 5% and Asian adults about 2% higher than non-Hispanic White adults, and college graduates are about 3% lower than adults with the lowest education. Former and current smokers have slightly lower pressure than never-smokers, which is unexpected and should not be over-interpreted. BMI and diabetes show almost no effect on measured pressure (0.03% per BMI unit; -0.2% for diabetes, neither significant), although both strongly predict the diagnosis. A likely explanation is treatment: people with a diagnosis are often on medication that lowers their measured pressure. We cannot prove this, because the data contain no medication variable.
@@ -213,16 +240,91 @@ A model that ignores the predictors and predicts 37.8% for everyone has an AUC o
 ```{r glm-coef}
 glm_coef <- read.csv("results/coef_glm_base.csv")
 glm_coef$p_value <- fmt_p(glm_coef$p_value)
-kable(glm_coef, digits = c(0, 3, 3, 3, 3, 0),
-      col.names = c("Term", "Log odds", "Odds ratio", "CI low", "CI high", "p-value"),
-      caption = "Base logistic model: odds ratios with 95% confidence intervals.")
+kt(glm_coef, digits = c(0, 3, 3, 3, 3, 0), long = TRUE,
+   col.names = c("Term", "Log odds", "Odds ratio", "CI low", "CI high", "p-value"),
+   caption = "Base logistic model: odds ratios with 95% confidence intervals.")
 ```
 
 Each year of age multiplies the odds of a diagnosis by 1.059 (about 1.8 per ten years), and each BMI unit by 1.063. Diabetes more than doubles the odds (2.33, interval 1.83 to 2.98). Compared with non-Hispanic White adults, non-Hispanic Black adults have 1.86 times the odds and Mexican American adults 0.62 times. Each day of vigorous activity lowers the odds by about 7% (0.93). Sex, education, income, cholesterol, sleep, smoking and alcohol show no clear effect once age and the other variables are in the model, which confirms that their raw differences in the exploratory figures mostly reflect age.
 
 # GAM
 
-*To be added by the GAM lead.*
+```{r gam-load}
+gam_cv  <- read.csv("results/cv_gam.csv")
+glm_cv  <- read.csv("results/cv_glm_models.csv")
+gam_sm  <- read.csv("results/gam_smooth_terms.csv")
+gam_par <- read.csv("results/gam_parametric_terms.csv")
+gam_sel <- readRDS("results/models/gam.rds")$selected
+
+ll_base <- gam_cv$log_loss[gam_cv$model == "gam_base"]
+ll_sex  <- gam_cv$log_loss[gam_cv$model == "gam_age_sex"]
+ll_glm  <- glm_cv$log_loss[glm_cv$model == "ext_age_sex"]
+auc_gam <- gam_cv$auc[gam_cv$model == gam_sel]
+auc_glm <- glm_cv$auc[glm_cv$model == "ext_age_sex"]
+```
+
+## Model and choices
+
+The GAM uses the same 12 predictors as the binomial GLM. Age, BMI, total cholesterol and sleep duration enter as penalised smooth terms (cubic regression splines with shrinkage, estimated by REML), so a term with no signal can be shrunk to zero. The other predictors stay parametric, and vigorous-activity days stay linear because the variable takes only the values 0 to 7. We compared two candidates by five-fold cross-validation on the same fixed folds as the other models: a GAM with one age curve for everybody, and a GAM with a separate age curve for men and women. As for the GLM, the rule was to keep the simplest candidate whose log loss is within 0.001 of the best. The test rows were not used.
+
+## Cross-validated performance
+
+```{r gam-cv}
+cmp <- data.frame(
+  Model = c("Binomial GLM, base", "Binomial GLM, age by sex",
+            "GAM, one age curve", "GAM, age curve by sex"),
+  AUC = c(glm_cv$auc[glm_cv$model == "base"], auc_glm,
+          gam_cv$auc[gam_cv$model == "gam_base"],
+          gam_cv$auc[gam_cv$model == "gam_age_sex"]),
+  `Log loss` = c(glm_cv$log_loss[glm_cv$model == "base"], ll_glm, ll_base, ll_sex),
+  Brier = c(glm_cv$brier[glm_cv$model == "base"],
+            glm_cv$brier[glm_cv$model == "ext_age_sex"],
+            gam_cv$brier[gam_cv$model == "gam_base"],
+            gam_cv$brier[gam_cv$model == "gam_age_sex"]),
+  check.names = FALSE
+)
+kt(cmp, digits = 4,
+   caption = "Five-fold cross-validation on the training rows (same folds for all models).")
+```
+
+Letting the age curve differ by sex lowers the log loss by `r round(ll_base - ll_sex, 4)`, more than the 0.001 margin, so the GAM with a separate age curve for each sex is kept. Compared with the logistic model that also has an age-by-sex term, the GAM is better by only `r round(ll_glm - ll_sex, 4)` in log loss and `r round(auc_gam - auc_glm, 3)` in AUC. That difference is well within the noise of five-fold cross-validation, so **we do not claim that the GAM predicts better than the GLM**. The natural splines in the GLM already capture the curvature that the data contain.
+
+## Smooth effects
+
+```{r gam-smooth-table}
+sm_tab <- data.frame(
+  Term = gam_sm$term,
+  `Effective df` = gam_sm$edf,
+  `Chi-square` = gam_sm$Chi.sq,
+  `p-value` = fmt_p(gam_sm$p.value),
+  check.names = FALSE
+)
+kt(sm_tab, digits = 2,
+   caption = "Smooth terms of the GAM. An effective df of 1 is a straight line; a value near 0 means the term was shrunk out of the model.")
+```
+
+```{r gam-fig, fig.cap="Estimated smooth effects in the GAM on the log-odds scale, with approximate 95% confidence bands. Age and BMI matter; cholesterol and sleep are flat."}
+show_fig("fig_gam_smooths.png")
+```
+
+For both sexes the risk rises with age. For men the curve flattens somewhat after about age 60. For women it rises more steeply and almost linearly, starting lower than men at age 20 and ending higher at age 80, which is the age-by-sex pattern already found in the GLM. BMI shows a clear rise up to about 30 kg/m2 and then a plateau; the wide band above BMI 50 reflects how few participants are in that range, so we do not interpret the tail. Total cholesterol and sleep duration are flat at zero (effective df `r round(gam_sm$edf[gam_sm$term == "s(cholesterol)"], 2)` and `r round(gam_sm$edf[gam_sm$term == "s(sleep)"], 3)`): once the other variables are accounted for, they carry no usable information. This is why the faint U shape for sleep in the exploratory plot does not survive in the model. The curves are moderate (effective df between 2 and 3.2), not wiggly, and the basis-size check gave no sign that the smooths are too restricted, because every effective df is far below its basis dimension.
+
+## Parametric terms
+
+```{r gam-par-table}
+par_tab <- gam_par[gam_par$term != "(Intercept)", ]
+par_tab <- data.frame(
+  Term = par_tab$term,
+  `Odds ratio` = par_tab$odds_ratio,
+  `95% CI` = sprintf("%.2f to %.2f", par_tab$or_low, par_tab$or_high),
+  `p-value` = fmt_p(par_tab$p_value),
+  check.names = FALSE
+)
+kt(par_tab, digits = 2, long = TRUE,
+   caption = "Parametric terms of the GAM. Odds ratios compare with the reference category, holding the other variables fixed.")
+```
+
+The parametric terms agree with the binomial GLM. Diabetes has the largest effect (odds ratio about 2.35), followed by non-Hispanic Black ethnicity (about 1.87) relative to non-Hispanic White adults, and Mexican American adults have lower odds (about 0.55). More days of vigorous activity go with slightly lower odds, and former smokers have slightly higher odds. The coefficient for sex alone is not significant, because the sex difference now sits in the two age curves; it is only the difference at the reference age and should not be read as an overall sex effect. As in the other models, these are associations in cross-sectional data and not causal effects, and a diagnosis also depends on having seen a doctor (see Limitations).
 
 # Support vector machine
 
@@ -252,7 +354,6 @@ Each year of age multiplies the odds of a diagnosis by 1.059 (about 1.8 per ten 
 
 | Model | Lead |
 |---|---|
-| Linear model and binomial GLM | Michele Mogos |
-| GAM | [Name] |
+| Linear model, binomial GLM and GAM | Michele Mogos |
 | SVM | [Name] |
 | Neural network | [Name] |
