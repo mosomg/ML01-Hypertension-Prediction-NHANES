@@ -10,6 +10,7 @@ stopifnot("Run this from the project folder (the one containing packages.R)" =
 library(dplyr)
 library(ggplot2)
 library(splines)
+source("R/00_theme.R")
 
 d <- readRDS("data/processed/analytic.rds")
 
@@ -61,25 +62,42 @@ cmp <- data.frame(
 )
 cat("\nResidual comparison on the training rows (closer to 0 is better for the first two):\n")
 print(cmp, digits = 3)
-dir.create("results/figures", recursive = TRUE, showWarnings = FALSE)
 write.csv(cmp, "results/lm_response_comparison.csv", row.names = FALSE)
 
+# Residual figures for the report (shared theme and colours)
+scale_labels <- c("sbp" = "Original scale (sbp)", "log(sbp)" = "Log scale (log sbp)")
 res <- bind_rows(
   data.frame(model = "sbp", fitted = fitted(fit_raw),
              resid = resid(fit_raw) / sd(resid(fit_raw))),
   data.frame(model = "log(sbp)", fitted = fitted(fit_log),
              resid = resid(fit_log) / sd(resid(fit_log)))
 )
-p1 <- ggplot(res, aes(sample = resid)) + stat_qq(size = 0.5) + stat_qq_line() +
-  facet_wrap(~ model) + labs(title = "QQ plot of standardized LM residuals",
-                             x = "Theoretical quantiles", y = "Residuals")
-ggsave("results/figures/17_lm_residual_qq.png", p1, width = 8, height = 4, dpi = 150)
-p2 <- ggplot(res, aes(fitted, resid)) + geom_point(alpha = 0.2, size = 0.5) +
-  geom_smooth(method = "gam", formula = y ~ s(x, bs = "cs"), colour = "red") +
+res$model <- factor(res$model, levels = names(scale_labels),
+                    labels = unname(scale_labels))
+cap_lm <- paste0("Linear model with all predictors, training rows (n = ",
+                 format(nrow(train), big.mark = ","), ").")
+
+p_qq <- ggplot(res, aes(sample = resid)) +
+  stat_qq(size = 0.6, alpha = 0.6, colour = "#0072B2") +
+  stat_qq_line(colour = "#D55E00", linewidth = 0.8) +
+  facet_wrap(~ model) +
+  labs(title    = "Residuals are closer to normal on the log scale",
+       subtitle = "Points on the line mean normal residuals; the original scale curves away in the upper tail",
+       x = "Theoretical quantiles", y = "Standardized residuals",
+       caption = cap_lm)
+save_fig(p_qq, "fig_lm_residual_qq.png", width = 8, height = 4.5)
+
+p_fit <- ggplot(res, aes(fitted, resid)) +
+  geom_point(alpha = 0.25, size = 0.6, colour = "#0072B2") +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") +
+  geom_smooth(method = "gam", formula = y ~ s(x, bs = "cs"),
+              colour = "#D55E00", fill = "#D55E00", alpha = 0.2) +
   facet_wrap(~ model, scales = "free_x") +
-  labs(title = "Standardized residuals vs fitted values",
-       x = "Fitted values", y = "Residuals")
-ggsave("results/figures/18_lm_residual_vs_fitted.png", p2, width = 8, height = 4, dpi = 150)
+  labs(title    = "Residual spread depends less on the fitted value on the log scale",
+       subtitle = "On the original scale the spread widens as the fitted value rises",
+       x = "Fitted value", y = "Standardized residuals",
+       caption = cap_lm)
+save_fig(p_fit, "fig_lm_residual_fitted.png", width = 8, height = 4.5)
 
 # Rule fixed before looking at the result: use log(sbp) only if it lowers the
 # residual skewness AND the spread-with-fitted correlation (in absolute value).
