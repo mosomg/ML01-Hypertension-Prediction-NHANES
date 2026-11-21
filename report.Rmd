@@ -326,13 +326,840 @@ kt(par_tab, digits = 2, long = TRUE,
 
 The parametric terms agree with the binomial GLM. Diabetes has the largest effect (odds ratio about 2.35), followed by non-Hispanic Black ethnicity (about 1.87) relative to non-Hispanic White adults, and Mexican American adults have lower odds (about 0.55). More days of vigorous activity go with slightly lower odds, and former smokers have slightly higher odds. The coefficient for sex alone is not significant, because the sex difference now sits in the two age curves; it is only the difference at the reference age and should not be read as an overall sex effect. As in the other models, these are associations in cross-sectional data and not causal effects, and a diagnosis also depends on having seen a doctor (see Limitations).
 
-# Support vector machine
+# Support vector machine (SVM)
 
-*To be added by the SVM lead.*
+The SVM analysis nas modelling consists of the following steps:
 
-# Neural network
+1. Loading the existing model-ready training dataset.
+2. Defining the binary classification outcome and predictors.
+3. Fitting an initial linear SVM with a cost parameter of 1.
+4. Defining linear and radial kernel configurations.
+5. Evaluating different cost and gamma parameters.
+6. Performing five-fold cross-validation using the existing folds.
+7. Save the final model for later comparison
 
-*To be added by the neural network lead.*
+
+The selected SVM configuration will subsequently be fitted
+on the complete training dataset and included in the final
+comparison with the other classification models.
+
+## 1. Loading the existing model-ready training dataset.
+
+The SVM analysis uses the previously prepared dataset`model_data.rds`, which is loaded through the shared
+`load_model_data()` function defined in `R/functions.R`.The dataset already contains training and test observations assigned during an earlier stage of the project.
+
+For the SVM analysis, only the existing training observations are extracted. No additional train/test split is performed.The training dataset is used to fit the SVM models and perform cross-validation using the previously assigned folds.
+
+```{r}
+# Load shared functions and SVM package
+source("R/functions.R")
+library(e1071)
+
+# Load prepared model data
+data <- load_model_data()
+
+# Extract existing training observations
+data.train <- data$train
+
+# Check the class distribution
+table(data.train$hypertension_f)
+```
+The class distribution is inspected to understand the number of participants with and without hypertension in the training dataset.
+
+### 2. Defining the Prediction Target and Predictors
+
+The objective of the SVM is to predict hypertension status as a binary classification problem.
+
+The target variable `hypertension_f` is a factor containing two categories:
+
+- `No`: Participant without diagnosed hypertension.
+- `Yes`: Participant with diagnosed hypertension.
+
+The factor representation is required because `e1071::svm()` uses a categorical response to perform classification rather than regression.
+
+The predictors are defined using the existing `PREDICTORS`object from `R/functions.R`. This ensures that the SVM uses the same explanatory variables as the other classification models in the project.
+
+```{r}
+# Define target and predictors
+f_svm <- reformulate(
+  PREDICTORS,
+  response = "hypertension_f"
+)
+
+print(f_svm)
+```
+
+### 3. Training a Baseline Linear SVM
+
+An initial SVM model is trained using a linear kernel and a cost parameter of \(C = 1\).
+
+The purpose of this baseline model is to establish an initial classification model before comparing different kernels and hyperparameter settings.
+
+```{r}
+# Train baseline linear SVM
+svm_simple <- svm(
+  formula = f_svm,
+  data = data.train,
+  kernel = "linear",
+  cost = 1,
+  scale = TRUE,
+  probability = TRUE
+)
+
+print(svm_simple)
+```
+
+The model uses the following settings:
+
+- `kernel = "linear"`: Specifies a linear decision boundary.
+- `cost = 1`: Sets the initial regularization parameter.
+- `scale = TRUE`: Standardizes numerical predictors.
+- `probability = TRUE`: Enables class probability estimation.
+
+The cost parameter \(C\) controls the trade-off between maximizing the margin and penalizing margin violations.Smaller values of \(C\) allow more margin violations and apply stronger regularization. Larger values penalize violations more strongly, potentially increasing the risk of overfitting.The initial value of \(C = 1\) is used as a baseline andis not assumed to be optimal.
+
+
+### 4. Defining Kernel and Hyperparameter Combinations
+
+To investigate whether different SVM configurations improve the prediction of diagnosed hypertension, an initial hyperparameter grid was constructed.
+
+#### Kernel Selection
+
+Two kernel functions were considered:
+
+- **Linear kernel:** Produces a linear decision boundary in the predictor feature space. It serves as a relatively simple baseline for classification.
+
+- **Radial Basis Function (RBF) kernel:** Allows nonlinear decision boundaries and can capture more complex relationships between demographic, socioeconomic, health-related, and lifestyle predictors.
+
+The linear and RBF kernels were selected to compare a relatively simple classification approach with a more flexible nonlinear alternative.A polynomial kernel was not included in the initial analysis to limit the number of hyperparameters requiring optimization. The RBF kernel was considered a suitable nonlinear alternative without introducing an additional polynomial degree parameter.
+
+#### Hyperparameter Selection
+
+Two hyperparameters were considered:
+
+**Cost parameter (\(C\))**
+
+The cost parameter controls the trade-off between maximizing the classification margin and penalizing margin violations.
+
+- Smaller values of \(C\) allow more margin violations and impose stronger regularization.
+- Larger values of \(C\) penalize margin violations more strongly, potentially increasing model complexity.
+
+For both kernels, the cost parameter was evaluated at:
+
+\[
+C \in \{0.1, 1, 10\}
+\]
+
+**Gamma parameter (\(\gamma\))**
+
+For the RBF kernel, gamma controls how rapidly the similarity between observations decreases as their distance increases.
+
+- Smaller gamma values generally produce smoother nonlinear decision boundaries.
+- Larger gamma values allow more localized and potentially more complex boundaries.
+
+Gamma was evaluated at:
+
+\[
+\gamma \in \{0.01, 0.1, 1\}
+\]
+
+Gamma was not tuned for the linear kernel because it does not affect the linear kernel used in this analysis.
+
+#### Justification for the Logarithmic Grid
+
+The initial hyperparameter values were selected using a logarithmically spaced grid. For both cost and gamma, consecutive values differ by a factor of 10. This approach allows the evaluation of different orders of magnitude rather than examining only small numerical changes between parameters. Logarithmic spacing was chosen because the optimal values of \(C\) and \(\gamma\) were unknown before model tuning.It provides a computationally manageable starting point for exploring different levels of regularization and kernel flexibility.The selected values were not derived directly from the NHANES dataset but were defined as an initial exploratory search range.
+
+#### R Implementation
+
+The candidate configurations were generated using `expand.grid()`.
+
+```{r}
+# Define candidate hyperparameter combinations
+
+grid <- rbind(
+  expand.grid(
+    kernel = "linear",
+    cost = c(0.1, 1, 10),
+    gamma = NA_real_
+  ),
+  expand.grid(
+    kernel = "radial",
+    cost = c(0.1, 1, 10),
+    gamma = c(0.01, 0.1, 1)
+  )
+)
+
+# Display candidate configurations
+print(grid)
+```
+
+The grid contains 12 candidate configurations:
+
+- Three linear SVM configurations with different cost values.
+- Nine RBF SVM configurations combining three cost values with three gamma values.
+
+For the linear kernel, gamma is represented by `NA` because it is not applicable.
+
+These configurations were subsequently evaluated using five-fold cross-validation with the predefined training folds.
+
+Cross-validated log loss was used as the primary criterion for selecting the best-performing SVM configuration, ensuring consistency with the evaluation strategy applied to the other classification models in the project.
+
+
+
+### 5. Initial Cross-Validation and Hyperparameter Evaluation
+
+To evaluate the predictive performance of the 12 SVM configurations, five-fold cross-validation was performed using the predefined training folds. The same cross-validation approach was used for the SVM as for the other classification models in the project,ensuring methodological consistency.
+
+For each hyperparameter configuration, the model was trained on four folds and evaluated on the remaining fold. This process was repeated five times, generating
+out-of-fold (OOF) predicted probabilities for every training observation.Numerical predictors were standardized within each training fold using `scale = TRUE`. This ensured that the validation observations were not used to estimate the scaling parameters.
+
+#### Classification Threshold
+
+Following the approach implemented for the GLM and GAM, Youden's J statistic was used to select a classification threshold for each SVM configuration.
+
+Youden's J is defined as:
+\[
+J = \text{Sensitivity} + \text{Specificity} - 1
+\]
+
+The threshold maximizing this statistic was selected using the predefined `youden_threshold()` function. This allowed the sensitivity and specificity of each
+model to be evaluated using a threshold determined from its OOF predictions rather than automatically applying the default threshold of 0.5.The primary model selection criterion remained log loss, which evaluates predicted probabilities independentlyof the classification threshold.
+
+#### R Implementation
+
+The following code implements the initial five-fold cross-validation.
+
+```{r}
+#| label: svm-initial-cv-code
+#| eval: false
+
+# Extract predicted hypertension probabilities
+predict_svm <- function(model, newdata) {
+
+  pred <- predict(
+    model,
+    newdata = newdata,
+    probability = TRUE
+  )
+
+  probs <- attr(pred, "probabilities")
+
+  as.numeric(probs[, "Yes"])
+}
+
+# Store results and predictions
+cv_results <- list()
+oof_predictions <- list()
+
+# Evaluate candidate configurations
+for (i in seq_len(nrow(grid))) {
+
+  config <- grid[i, ]
+
+  fit_fun <- function(df) {
+
+    args <- list(
+      formula = f_svm,
+      data = df,
+      kernel = as.character(config$kernel),
+      cost = config$cost,
+      scale = TRUE,
+      probability = TRUE
+    )
+
+    if (config$kernel == "radial") {
+      args$gamma <- config$gamma
+    }
+
+    do.call(e1071::svm, args)
+  }
+
+  # Five-fold cross-validation
+  oof <- cv_predict(
+    train = data.train,
+    fit_fun = fit_fun,
+    predict_fun = predict_svm
+  )
+
+  # Select Youden threshold
+  thr <- youden_threshold(
+    y = data.train$hypertension,
+    p = oof
+  )
+
+  # Calculate classification metrics
+  metrics <- class_metrics(
+    y = data.train$hypertension,
+    p = oof,
+    threshold = thr
+  )
+
+  cv_results[[i]] <- cbind(config, metrics)
+  oof_predictions[[i]] <- oof
+}
+
+# Combine and save results
+cv_table <- do.call(rbind, cv_results)
+
+rownames(cv_table) <- NULL
+
+write.csv(
+  cv_table,
+  "results/cv_svm.csv",
+  row.names = FALSE
+)
+```
+
+The procedure evaluated 12 SVM configurations across five validation folds, resulting in 60 model fits.The evaluation included ROC-AUC, log loss, Brier score,
+accuracy, sensitivity, and specificity.
+---
+
+### 6. Initial Model Selection and Results
+
+The best configuration was identified by selecting the model with the lowest cross-validation log loss.
+
+```{r}
+#| label: svm-initial-selection
+
+library(knitr)
+
+# Load saved cross-validation results
+cv_table <- read.csv("results/cv_svm.csv")
+
+# Select configuration with lowest log loss
+best_idx <- which.min(cv_table$log_loss)
+
+best_config <- cv_table[
+  best_idx, , drop = FALSE
+]
+
+# Display selected model
+knitr::kable(
+  best_config,
+  digits = 4,
+  caption = "Best initial SVM configuration"
+)
+```
+
+#### Initial Results
+
+The initial grid search selected the following hyperparameter combination:
+
+- Kernel: Radial Basis Function (RBF)
+- Cost: \(C = 10\)
+- Gamma: \(\gamma = 0.01\)
+- Youden threshold: 0.37
+
+The corresponding cross-validation performance was:
+
+| Metric | Result |
+|---|---:|
+| ROC-AUC | 0.7977 |
+| Log loss | 0.5268 |
+| Brier score | 0.1754 |
+| Accuracy | 73.37% |
+| Sensitivity | 70.10% |
+| Specificity | 75.36% |
+
+#### Interpretation
+
+The RBF kernel achieved the lowest log loss among the initially evaluated configurations.This suggests that allowing a nonlinear decision boundary may be beneficial for predicting diagnosed hypertension from the selected demographic, health and lifestyle variables. The selected cost parameter of 10 imposes a relatively strong penalty on margin violations, while the gamma value of 0.01 produces a broader RBF similarity function,generally favoring smoother nonlinear decision boundaries.
+
+The model achieved an ROC-AUC of approximately 0.7977,indicating useful discrimination between participants with and without diagnosed hypertension.At the selected Youden threshold of 0.37, sensitivity was 70.10% and specificity was 75.36%.An important observation was that both selected hyperparameters were located at the boundaries ofthe initial search grid:
+
+- \(C = 10\) was the highest cost evaluated.
+- \(\gamma = 0.01\) was the lowest gamma evaluated.
+
+This motivated a second, more focused hyperparameter search to investigate whether values outside the initial ranges could improve predictive performance.
+
+---
+
+### 7. Refined Hyperparameter Search
+
+#### Motivation
+
+Following the initial model selection, a refined hyperparameter search was conducted. The objective was to investigate whether higher cost values or lower gamma values could improve the SVM's cross-validated predictive performance. The refined search focused on the RBF kernel because it performed best in the initial evaluation.
+
+The following cost values were evaluated:
+
+\[
+C \in \{1,3,10,30,100\}
+\]
+
+The gamma parameter was evaluated at:
+
+\[
+\gamma \in \{0.001,0.003,0.01,0.03\}
+\]
+
+These values extended the original search ranges while retaining the previously selected combination for comparison. The expanded grid contained 20 configurations, each evaluated using the same five-fold cross-validation procedure.
+
+#### R Implementation
+
+```{r}
+#| label: svm-refined-cv-code
+#| eval: false
+
+# Define refined grid
+grid_refined <- expand.grid(
+  kernel = "radial",
+  cost = c(1, 3, 10, 30, 100),
+  gamma = c(0.001, 0.003, 0.01, 0.03)
+)
+
+# Store results
+cv_results_refined <- list()
+oof_predictions_refined <- list()
+
+set.seed(2026)
+
+for (i in seq_len(nrow(grid_refined))) {
+
+  config <- grid_refined[i, ]
+
+  fit_fun <- function(df) {
+
+    e1071::svm(
+      formula = f_svm,
+      data = df,
+      kernel = "radial",
+      cost = config$cost,
+      gamma = config$gamma,
+      scale = TRUE,
+      probability = TRUE
+    )
+  }
+
+  # Five-fold cross-validation
+  oof <- cv_predict(
+    train = data.train,
+    fit_fun = fit_fun,
+    predict_fun = predict_svm
+  )
+
+  # Youden threshold
+  thr <- youden_threshold(
+    y = data.train$hypertension,
+    p = oof
+  )
+
+  # Classification metrics
+  metrics <- class_metrics(
+    y = data.train$hypertension,
+    p = oof,
+    threshold = thr
+  )
+
+  cv_results_refined[[i]] <- cbind(
+    config,
+    metrics
+  )
+
+  oof_predictions_refined[[i]] <- oof
+}
+
+# Combine and rank results
+cv_refined <- do.call(
+  rbind,
+  cv_results_refined
+)
+
+cv_refined <- cv_refined[
+  order(cv_refined$log_loss),
+]
+
+# Save refined results
+write.csv(
+  cv_refined,
+  "results/cv_svm_refined.csv",
+  row.names = FALSE
+)
+```
+
+#### Refined Model Selection
+
+The refined configurations were again ranked according to cross-validation log loss.
+
+```{r}
+#| label: svm-refined-selection
+
+# Load refined results
+cv_refined <- read.csv(
+  "results/cv_svm_refined.csv"
+)
+
+# Rank models by log loss
+cv_refined <- cv_refined[
+  order(cv_refined$log_loss),
+]
+
+# Select best refined model
+best_refined <- cv_refined[
+  1, , drop = FALSE
+]
+
+knitr::kable(
+  head(cv_refined, 10),
+  digits = 4,
+  caption = "Top 10 refined SVM configurations"
+)
+```
+
+#### Initial vs. Refined Results
+
+The refined grid search selected an RBF kernel with \(C = 3\) and \(\gamma = 0.01\). The results of the initial and refined searches are compared below.
+
+```{r}
+#| label: svm-search-comparison
+
+initial_best <- cv_table[
+  which.min(cv_table$log_loss),
+  ,
+  drop = FALSE
+]
+
+refined_best <- cv_refined[
+  which.min(cv_refined$log_loss),
+  ,
+  drop = FALSE
+]
+
+comparison <- rbind(
+  data.frame(
+    search = "Initial",
+    initial_best
+  ),
+  data.frame(
+    search = "Refined",
+    refined_best
+  )
+)
+
+knitr::kable(
+  comparison,
+  digits = 4,
+  caption = "Initial versus refined SVM performance"
+)
+```
+
+The observed performance of the two selected configurations was:
+
+| Metric | Initial SVM | Refined SVM |
+|---|---:|---:|
+| Cost | 10 | 3 |
+| Gamma | 0.01 | 0.01 |
+| ROC-AUC | 0.7977 | 0.7972 |
+| Log loss | 0.5268 | 0.5258 |
+| Brier score | 0.1754 | 0.1754 |
+| Accuracy | 73.37% | 73.40% |
+| Sensitivity | 70.10% | 70.01% |
+| Specificity | 75.36% | 75.47% |
+| Youden threshold | 0.37 | 0.39 |
+
+#### Interpretation of the Refined Search
+
+The refined search did not support the expectation that increasing cost beyond 10 or decreasing gamma below 0.01 would improve the SVM's predictive performance. Instead, the lowest cross-validation log loss was obtained with a lower cost value of 3 and the original gamma value of 0.01. The refined configuration reduced log loss from
+approximately 0.5268 to 0.5258. This represents a marginal improvement of approximately 0.001, or 0.19%. Other performance metrics remained nearly unchanged.
+ROC-AUC decreased slightly, while the Brier score was identical to four decimal places.
+
+The decrease in cost from 10 to 3 corresponds to stronger regularization and greater tolerance for margin violations. Despite this change, predictive performance was
+very similar. This suggests that the SVM may be relatively insensitive to the cost parameter within this range.
+
+However, the small improvement does not establish that the refined model is substantially better. Minor variation in probability estimation and cross-validation results should also be considered.
+
+Based on the predefined criterion of minimizing cross-validation log loss, the refined configuration with \(C = 3\) and \(\gamma = 0.01\) was selected for final model training.
+
+The selected classification threshold was 0.39,determined using Youden's J statistic from the out-of-fold predictions.
+
+---
+
+### 8. Final SVM Training and Model Saving
+
+After hyperparameter selection, the final SVM was trained on the complete training dataset using the selected RBF kernel, cost of 3, and gamma of 0.01. Unlike the cross-validation procedure, which repeatedly fitted models on four training folds, the final model was fitted using all available training observations. The model was trained with feature scaling and probability estimation enabled.
+
+```{r}
+#| label: svm-final-training
+#| eval: false
+
+set.seed(2026)
+
+# Select final hyperparameters
+best_refined <- cv_refined[1, ]
+
+# Train final SVM
+svm_final <- e1071::svm(
+  formula = f_svm,
+  data = data.train,
+  kernel = as.character(best_refined$kernel),
+  cost = best_refined$cost,
+  gamma = best_refined$gamma,
+  scale = TRUE,
+  probability = TRUE
+)
+
+# Create output directory
+dir.create(
+  "results/models",
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+# Save trained SVM
+saveRDS(
+  svm_final,
+  "results/models/svm.rds"
+)
+
+# Save training-selected threshold
+best_threshold_refined <- best_refined$threshold
+
+saveRDS(
+  best_threshold_refined,
+  "results/models/svm_threshold.rds"
+)
+```
+
+The trained model was saved as `results/models/svm.rds`.
+---
+
+# Neural network (NN)
+
+A feedforward neural network with one hidden layer was implemented using the `nnet` package in R. The objective is to investigate whether a neural network can capture nonlinear relationships between predictors and provide competitive predictive performance compared with the GLM, GAM, and SVM.
+
+The analysis follows the existing modelling framework and consists of the following steps:
+
+1. Loading the existing model-ready training dataset.
+2. Defining the prediction target and preparing numerical predictors.
+3. Training and interpreting a baseline neural network.
+4. Defining hyperparameter combinations for model optimization.
+5. Evaluating the configurations using five-fold cross-validation.
+6. Selecting and potentially refining the best configuration.
+7. Training and saving the final model for later comparison.
+
+The same training observations, predictor variables, and predefined cross-validation folds are used to ensure consistency across the classification models.
+
+### 1. Loading the Existing Model-Ready Training Dataset
+
+The neural network analysis uses the previously prepared dataset `model_data.rds`, which is loaded through the shared `load_model_data()` function defined in `R/functions.R`.
+The dataset already contains the predefined training and test partitions, as well as the cross-validation fold assignments. Only the existing training observations are extracted for neural network development. No additional data cleaning or train/test splitting is performed.
+
+```{r}
+# Load shared functions and neural network package
+source("R/functions.R")
+library(nnet)
+
+# Load prepared data
+data <- load_model_data()
+
+# Extract training observations
+data.train <- data$train
+
+# Check dimensions
+dim(data.train)
+
+# Check class distribution
+table(data.train$hypertension_f)
+```
+
+The class distribution is inspected to determine the number of participants with and without diagnosed hypertension in the training dataset. The independent test dataset is not used during neural network development or hyperparameter optimization.
+
+### 2. Defining the Prediction Target and Preparing Predictors
+
+The objective of the neural network is to predict diagnosed hypertension as a binary classification problem. Two representations of the outcome variable are available:
+
+- `hypertension`: Numeric binary outcome (0 = No, 1 = Yes).
+- `hypertension_f`: Factor outcome with the categories No and Yes.
+
+For the neural network, the numerical outcome `hypertension` is used because the model is trained to estimate a probability for the positive class.The explanatory variables are defined using the shared `PREDICTORS` object from `R/functions.R`, ensuring that the neural network uses the same original predictors as the other classification models.
+
+#### Encoding Categorical Predictors
+
+Neural networks require numerical inputs. Therefore, categorical predictors such as sex, race, education, smoking, alcohol consumption, and diabetes are converted into dummy variables using `model.matrix()`.
+
+```{r}
+# Define numeric binary target
+y_train <- data.train$hypertension
+
+# Define predictors
+f_nn <- reformulate(PREDICTORS)
+
+# Function to generate numeric input matrix
+make_nn_matrix <- function(df) {
+
+  x <- model.matrix(
+    f_nn,
+    data = df
+  )
+
+  # Remove the intercept column
+  x[, colnames(x) != "(Intercept)", drop = FALSE]
+}
+
+# Create training input matrix
+x_train <- make_nn_matrix(data.train)
+
+# Check input dimensions
+dim(x_train)
+```
+
+The input matrix may contain more columns than the 12 original predictors because categorical variables are represented by multiple indicator variables.For the current dataset, this transformation results in 21 numerical input features.
+
+#### Feature Standardization
+
+Neural networks can be sensitive to differences in the numerical scales of their input variables. For example, age, BMI, cholesterol, and income ratio have different measurement scales. Standardization helps improve numerical stability during model optimization. The input features are standardized using the mean and standard deviation calculated from the training dataset.
+
+```{r}
+# Calculate training means
+x_means <- colMeans(x_train)
+
+# Calculate training standard deviations
+x_sds <- apply(x_train, 2, sd)
+
+# Handle constant columns
+x_sds[
+  !is.finite(x_sds) | x_sds == 0
+] <- 1
+
+# Standardize training matrix
+x_train_scaled <- scale(
+  x_train,
+  center = x_means,
+  scale = x_sds
+)
+```
+
+Standardization places the input features on comparable scales.For the initial baseline model, the scaling parameters are calculated using the complete training dataset.During cross-validation, scaling will be recalculated separately within each training fold to prevent information leakage from validation observations.
+
+### 3. Training and Interpreting a Baseline Neural Network
+
+An initial feedforward neural network was trained using one hidden layer containing three neurons.The purpose of this baseline model was to establish an initial network architecture before investigating alternative hyperparameter configurations.The model was implemented using the `nnet` package.
+
+```{r}
+# Set random seed for reproducibility
+set.seed(2026)
+
+# Train baseline neural network
+nn_simple <- nnet::nnet(
+  x = x_train_scaled,
+  y = y_train,
+  size = 3,
+  decay = 0.001,
+  entropy = TRUE,
+  maxit = 300,
+  trace = FALSE,
+  MaxNWts = 10000
+)
+
+# Display model
+print(nn_simple)
+```
+
+#### Baseline Neural Network Architecture
+
+The fitted model produced the following output:
+
+```text
+a 21-3-1 network with 70 weights
+options were - entropy fitting  decay=0.001
+```
+
+The **21–3–1 architecture** consists of:
+
+- **21 input neurons:** Represent the numerical features obtained after encoding the original predictors.
+- **3 hidden neurons:** Allow the model to learn nonlinear relationships between the predictors.
+- **1 output neuron:** Produces an estimated probability of diagnosed hypertension.
+
+The network contains 70 trainable parameters, including connection weights and bias terms.
+
+The number of weights can be calculated as:
+
+\[
+(21+1)\times3+(3+1)\times1=70
+\]
+
+The first term represents the connections between the input and hidden layers, including hidden-layer biases. The second term represents the connections between the hidden layer and the output, including the output bias.
+
+#### Justification of the Baseline Parameters
+
+**Number of Hidden Neurons (`size = 3`)**
+
+A relatively small hidden layer was selected as an initial configuration to limit model complexity while allowing nonlinear relationships to be represented.Increasing the number of hidden neurons increases the network's capacity to learn more complex relationships. However, additional neurons also increase the number of trainable parameters and may increase the risk of overfitting.Three hidden neurons were therefore chosen as a manageable starting point rather than as an optimized architecture.
+
+**Weight Decay (`decay = 0.001`)**
+
+Weight decay introduces L2 regularization by penalizing large network weights.A decay value of 0.001 was selected to provide mild regularization while allowing the network to learn relationships in the training data.This value was chosen as an initial baseline rather than derived directly from the NHANES dataset.The effectiveness of different regularization strengths will be evaluated during cross-validation.
+
+**Cross-Entropy Loss (`entropy = TRUE`)**
+
+Cross-entropy loss was used because the research objective involves binary classification and the estimation of hypertension probabilities.Cross-entropy penalizes incorrect probability predictions, particularly predictions that assign high confidence to the wrong class.This training objective is consistent with the project's use of log loss as the primary criterion for model comparison.
+
+**Additional Training Parameters**
+
+The model was trained using the following settings:
+
+- `maxit = 300`: Allows a maximum of 300 optimization iterations.
+- `trace = FALSE`: Suppresses detailed optimization output.
+- `MaxNWts = 10000`: Sets an upper limit on the number of network weights.
+
+The random seed was set to 2026 to make the random initialization reproducible under the same computational conditions.
+
+#### Interpretation of the Baseline Model
+
+The fitted output confirms that the neural network was constructed using 21 input features, three hidden neurons, one output neuron, and 70 trainable parameters.However, the reported architecture and training options do not provide evidence of predictive accuracy or generalization performance.The baseline model therefore serves as a starting point for further hyperparameter optimization rather than as the final neural network.
+
+### 4. Defining Neural Network Hyperparameter Combinations
+
+To investigate whether alternative network configurations improve the prediction of diagnosed hypertension, an initial hyperparameter grid was constructed.Two hyperparameters were considered: the number of hidden neurons (`size`) and the weight-decay parameter (`decay`).
+
+#### Number of Hidden Neurons (`size`)
+
+The number of hidden neurons determines the capacity of the neural network to represent nonlinear relationships between the explanatory variables and hypertension status.Smaller networks generally have fewer trainable parameters, while larger networks can represent more complex functions.The following values were selected:
+
+\[
+\text{size} \in \{1,3,5\}
+\]
+
+These values allow the comparison of networks with different levels of model capacity.The baseline value of three neurons was retained to enable comparison with both a smaller and a larger architecture.
+
+#### Weight-Decay Parameter (`decay`)
+
+The weight-decay parameter controls the strength of L2 regularization.Higher values impose stronger penalties on large weights, potentially reducing overfitting. Lower values allow greater flexibility during optimization.The following values were selected:
+
+\[
+\text{decay} \in \{0,0.001,0.01\}
+\]
+
+The value 0 represents a model without weight-decay regularization, while 0.001 and 0.01 represent increasing regularization strengths.
+
+#### Justification for the Hyperparameter Grid
+
+The initial grid was selected as a computationally manageable approach to exploring neural network complexity and regularization.Unlike the SVM grid, which used logarithmically spaced cost and gamma values, the neural network grid combines several discrete network sizes with different weight-decay strengths.The selected values were exploratory and were not derived directly from the NHANES dataset.The purpose of the grid was to investigate whether increasing or decreasing network capacity and regularization improves cross-validated predictive performance.The comparison also allows the suitability of the initial baseline architecture to be assessed.
+
+#### R Implementation
+
+The candidate combinations were generated using `expand.grid()`.
+
+```{r}
+# Define candidate hyperparameter combinations
+grid_nn <- expand.grid(
+  size = c(1, 3, 5),
+  decay = c(0, 0.001, 0.01)
+)
+
+# Display configurations
+print(grid_nn)
+
+# Number of candidate configurations
+nrow(grid_nn)
+```
+
+The grid contains nine candidate configurations, combining three hidden-layer sizes with three weight-decay values.These configurations will be evaluated using the five predefined cross-validation folds from the existing modelling framework.
+
+#### Considerations for Cross-Validation
+
+Neural network training involves random weight initialization. Consequently, different initial weights can produce different fitted models even when the hyperparameters remain unchanged.This variability should be considered when comparing candidate configurations. Repeated model fits with different initializations may be useful to assess the stability of the results.Additionally, the input scaling procedure must be performed separately within each cross-validation training fold to prevent data leakage.
+
+Cross-validated log loss will be used as the primary model-selection criterion, consistent with the GLM, GAM, and SVM analyses.ROC-AUC, Brier score, accuracy, sensitivity, and specificity will be used as complementary evaluation metrics.Following the established project methodology, Youden's J statistic will be used to determine classification thresholds from the out-of-fold predictions.
 
 # Model comparison
 
