@@ -112,11 +112,24 @@ All exploratory figures use the training rows only. Each is followed by what we 
 
 ## Two different responses
 
+```{r untreated-numbers, include=FALSE}
+# Medication check (script 08b_lm_untreated.R): medication is used ONLY here,
+# never as a predictor of the diagnosis (taking medicine implies a diagnosis).
+tr <- read.csv("results/treatment_among_diagnosed.csv")
+lu <- read.csv("results/lm_untreated_comparison.csv")
+pct0 <- function(x) sprintf("%.0f%%", 100 * x)
+share_treated <- tr$share_of_diagnosed[tr$bp_med == "treated"]
+below_tr      <- tr$share_sbp_below_130[tr$bp_med == "treated"]
+below_untr    <- tr$share_sbp_below_130[tr$bp_med == "untreated"]
+bmi_all <- lu[lu$sample == "all_training" & lu$term == "bmi", ]
+bmi_un  <- lu[lu$sample == "untreated"    & lu$term == "bmi", ]
+```
+
 ```{r fig-sbp, fig.cap="Measured systolic pressure for adults with and without a diagnosis.", out.width="60%"}
 show_fig("fig_sbp_by_diagnosis.png")
 ```
 
-Measured pressure and the diagnosis tell different stories. 46% of adults with a diagnosis measure below 130 mmHg, probably because treatment controls their pressure, and 11% of adults without a diagnosis measure 140 mmHg or higher. We therefore fit the linear model to measured pressure and the classifiers to the diagnosis, and we do not treat them as the same question.
+Measured pressure and the diagnosis tell different stories. 46% of adults with a diagnosis measure below 130 mmHg, and 11% of adults without a diagnosis measure 140 mmHg or higher. Of the diagnosed adults, `r pct0(share_treated)` take blood-pressure medicine, yet those without medicine measure below 130 mmHg even more often (`r pct0(below_untr)` against `r pct0(below_tr)`). Treatment alone therefore does not explain the overlap: a diagnosis may rest on earlier or borderline readings, and a single visit's measurement varies. Because the two responses measure different things, we fit the linear model to measured pressure and the classifiers to the diagnosis, and we do not treat them as the same question.
 
 ## Age and sex
 
@@ -219,9 +232,9 @@ kt(lm_coef, digits = c(0, 4, 4, 4, 0, 2), long = TRUE,
    caption = "Base linear model. The last column is the percentage change in systolic pressure.")
 ```
 
-Each additional year of age raises systolic pressure by about 0.37%. Women have about 4% lower pressure than men in this model without interaction. Non-Hispanic Black adults are about 5% and Asian adults about 2% higher than non-Hispanic White adults, and college graduates are about 3% lower than adults with the lowest education. Former and current smokers have slightly lower pressure than never-smokers, which is unexpected and should not be over-interpreted. BMI and diabetes show almost no effect on measured pressure (0.03% per BMI unit; -0.2% for diabetes, neither significant), although both strongly predict the diagnosis. A likely explanation is treatment: people with a diagnosis are often on medication that lowers their measured pressure. We cannot prove this, because the data contain no medication variable.
+Each additional year of age raises systolic pressure by about 0.37%. Women have about 4% lower pressure than men in this model without interaction. Non-Hispanic Black adults are about 5% and Asian adults about 2% higher than non-Hispanic White adults, and college graduates are about 3% lower than adults with the lowest education. Former and current smokers have slightly lower pressure than never-smokers, which is unexpected and should not be over-interpreted. BMI and diabetes show almost no effect on measured pressure (0.03% per BMI unit; -0.2% for diabetes, neither significant), although both strongly predict the diagnosis. To check whether treatment hides these effects, we refitted the base model on the `r format(bmi_un$n, big.mark = ",")` training adults who take no blood-pressure medicine. The BMI effect becomes clearer (`r sprintf("%.2f", bmi_un$pct_change)`% per unit, interval `r sprintf("%.2f", bmi_un$pct_low)` to `r sprintf("%.2f", bmi_un$pct_high)`, against `r sprintf("%.2f", bmi_all$pct_change)`% in all adults) but stays small, and diabetes still shows no effect. The intervals overlap, so treatment explains at most part of the gap between measured pressure and diagnosis. Medication is used only in this check, never as a predictor of the diagnosis, because taking medicine implies a diagnosis.
 
-The model explains only about a quarter of the variation, which is expected, because medication, genetics and salt intake are not recorded. The residuals are approximately normal with a mild remaining variance pattern, so we use the coefficients for direction and size and do not over-interpret the p-values. No single person drives the model.
+The model explains only about a quarter of the variation, also among the untreated adults (R-squared `r sprintf("%.2f", bmi_un$r_squared)`), which is expected, because genetics and salt intake are not recorded and a single visit's measurement varies. The residuals are approximately normal with a mild remaining variance pattern, so we use the coefficients for direction and size and do not over-interpret the p-values. No single person drives the model.
 
 ```{r lm-infl}
 show_table("results/lm_influence.csv", digits = 4, caption = "Influence of single observations (Cook's distance) in the base linear model.")
@@ -1171,7 +1184,7 @@ Cross-validated log loss will be used as the primary model-selection criterion, 
 
 # Limitations
 
-*To be written.* To include: the diagnosis is self-reported; medication, family history and sleep apnoea are not recorded; the analysis is unweighted; the complete cases are 65% of the adults and differ in race mix from the excluded ones; the results describe this sample.
+*To be written.* To include: the diagnosis is self-reported; medication is used only in a sensitivity check of the linear model; family history and sleep apnoea are not recorded; the analysis is unweighted; the complete cases are 65% of the adults and differ in race mix from the excluded ones; the results describe this sample.
 
 # Use of generative AI
 
