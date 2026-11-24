@@ -257,6 +257,20 @@ d_lm  <- lm_cv$rmse[lm_cv$model == sel_lm] - min(lm_cv$rmse)
 d_glm <- glm_cv$log_loss[glm_cv$model == sel_glm] - min(glm_cv$log_loss)
 stopifnot("LM selection no longer matches the rule"  = d_lm  <= 0.0005,
           "GLM selection no longer matches the rule" = d_glm <= 0.001)
+
+# Fold-by-fold (paired) comparison with the selected model (script 08d_cv_spread.R)
+lm_pair  <- read.csv("results/cv_lm_paired.csv")
+glm_pair <- read.csv("results/cv_glm_paired.csv")
+f4 <- function(x) sprintf("%.4f", x)
+pr <- function(p, m, col) p[[col]][p$model == m]
+pair_tab <- function(p, sel) {
+  p <- p[p$model != sel, ]
+  data.frame(Model = label_models(p$model),
+             `Mean difference` = f4(p$diff_mean),
+             `Rough 95% interval` = paste(f4(p$diff_low), "to", f4(p$diff_high)),
+             `Folds where selected is better` = paste(p$folds_ref_better, "of 5"),
+             check.names = FALSE)
+}
 ```
 
 We compared six candidates by five-fold cross-validation on the training rows: the base model with all predictors linear, a model with natural splines for age and BMI, the spline model plus one interaction (age by sex, age by diabetes or BMI by age), and the spline model with all three interactions. The rule was to keep the simplest candidate whose cross-validated RMSE on the log scale is within 0.0005 of the best. The model with all three interactions is best by only `r sprintf("%.4f", d_lm)`, so the simpler model with the age-by-sex interaction is kept; age by diabetes and BMI by age add nothing. Our first version of the rule simply took the lowest score; we changed it to prefer the simpler model after that first run, because a difference this small is noise. The test rows were not used for either version.
@@ -266,6 +280,13 @@ lm_tab <- lm_cv
 lm_tab$model <- label_models(lm_tab$model, selected = sel_lm)
 kt(relabel(lm_tab), digits = 4,
    caption = "Cross-validated performance of the linear models (RMSE and MAE on the log scale; the last column is the RMSE in mmHg).")
+```
+
+Because some folds are harder than others for every model, we also compare each candidate with the selected model fold by fold. The selected model beats the base model in `r pr(lm_pair, "base", "folds_ref_better")` of 5 folds and the spline model without interaction in `r pr(lm_pair, "ext_none", "folds_ref_better")` of 5 folds, and in both cases the rough 95% interval of the difference excludes zero, so the age-by-sex interaction is a real gain. Against the model with all three interactions it wins `r pr(lm_pair, "ext_all_three", "folds_ref_better")` of 5 folds and the interval includes zero: the two are tied, and the simpler one is kept. The differences between models are smaller than the spread of the RMSE between folds (standard deviation about `r sprintf("%.3f", pr(lm_pair, sel_lm, "fold_sd"))`), which is why a fold-by-fold comparison is needed. With only five folds that share training data, these intervals are rough.
+
+```{r lm-paired}
+kt(pair_tab(lm_pair, sel_lm),
+   caption = "Fold-by-fold comparison of each linear model with the selected one: difference in RMSE (log scale); a positive value means worse than the selected model.")
 ```
 
 ```{r effects-load, include=FALSE}
@@ -288,7 +309,7 @@ cross_age <- function(mod) {                      # first age where women are hi
 
 The extended model explains 28% of the variation in log pressure, against 25% for the base model, and its error falls from 16.7 to 16.3 mmHg. Its spline terms have no single coefficient, so we show its age effect as a curve for men and women.
 
-```{r lm-age-sex, fig.cap="Systolic pressure predicted by the selected linear model across age, for men and women, with the other predictors held at a typical adult (training median for numeric predictors, most common level for categorical ones)."}
+```{r lm-age-sex, fig.pos="H", fig.cap="Systolic pressure predicted by the selected linear model across age, for men and women, with the other predictors held at a typical adult (training median for numeric predictors, most common level for categorical ones)."}
 show_fig("fig_lm_age_sex.png")
 ```
 
@@ -313,7 +334,7 @@ kt(relabel(read.csv("results/lm_influence.csv")), digits = 4,
 
 # Binomial GLM
 
-We compared the same six candidates, with the same rule applied to the cross-validated log loss and a margin of 0.001. Here the model with the age-by-sex interaction also has the lowest log loss (`r sprintf("%.4f", glm_cv$log_loss[glm_cv$model == sel_glm])`), so the choice does not depend on the rule: again only the age-by-sex interaction helps.
+We compared the same six candidates, with the same rule applied to the cross-validated log loss and a margin of 0.001. Here the model with the age-by-sex interaction also has the lowest log loss (`r sprintf("%.4f", glm_cv$log_loss[glm_cv$model == sel_glm])`), so the choice does not depend on the rule: again only the age-by-sex interaction looks useful.
 
 ```{r glm-cv}
 glm_tab <- glm_cv
@@ -322,9 +343,16 @@ kt(relabel(glm_tab), digits = 4,
    caption = "Cross-validated performance of the logistic models. The threshold is chosen on the out-of-fold predictions; AUC and log loss do not depend on it.")
 ```
 
+Fold by fold, the selected model beats the base model in `r pr(glm_pair, "base", "folds_ref_better")` of 5 folds (difference in log loss `r f4(pr(glm_pair, "base", "diff_mean"))`, rough interval `r f4(pr(glm_pair, "base", "diff_low"))` to `r f4(pr(glm_pair, "base", "diff_high"))`). Its gain over the spline model without interaction is smaller and less certain: it wins `r pr(glm_pair, "ext_none", "folds_ref_better")` of 5 folds and the interval includes zero. The age-by-sex term is therefore clearly supported for measured pressure, but only suggested for the diagnosis.
+
+```{r glm-paired}
+kt(pair_tab(glm_pair, sel_glm),
+   caption = "Fold-by-fold comparison of each logistic model with the selected one: difference in log loss; a positive value means worse than the selected model.")
+```
+
 A model that ignores the predictors and predicts 37.8% for everyone has an AUC of 0.50 and a log loss of about 0.663. The base model reaches an AUC of 0.791 and a log loss of 0.530, and the extended model with splines and the age-by-sex interaction reaches 0.799 and 0.5225. Flexibility adds a little, and an AUC near 0.80 looks like the realistic ceiling for these predictors. Accuracy, sensitivity and specificity depend on the threshold and are therefore not comparable across models.
 
-```{r glm-age-sex, fig.cap="Probability of diagnosed hypertension predicted by the selected logistic model across age, for men and women, with the other predictors held at the same typical adult as for the linear model."}
+```{r glm-age-sex, fig.pos="H", fig.cap="Probability of diagnosed hypertension predicted by the selected logistic model across age, for men and women, with the other predictors held at the same typical adult as for the linear model."}
 show_fig("fig_glm_age_sex.png")
 ```
 
@@ -348,6 +376,8 @@ glm_cv  <- read.csv("results/cv_glm_models.csv")
 gam_sm  <- read.csv("results/gam_smooth_terms.csv")
 gam_par <- read.csv("results/gam_parametric_terms.csv")
 gam_sel <- readRDS("results/models/gam.rds")$selected
+gvg     <- read.csv("results/cv_gam_vs_glm_paired.csv")   # script 08d_cv_spread.R
+gvg_ll  <- gvg[gvg$metric == "log_loss", ]
 
 ll_base <- gam_cv$log_loss[gam_cv$model == "gam_base"]
 ll_sex  <- gam_cv$log_loss[gam_cv$model == "gam_age_sex"]
@@ -380,7 +410,7 @@ kt(cmp, digits = 4,
    caption = "Five-fold cross-validation on the training rows (same folds for all models).")
 ```
 
-Letting the age curve differ by sex lowers the log loss by `r round(ll_base - ll_sex, 4)`, more than the 0.001 margin, so the GAM with a separate age curve for each sex is kept. Compared with the logistic model that also has an age-by-sex term, the GAM is better by only `r round(ll_glm - ll_sex, 4)` in log loss and `r round(auc_gam - auc_glm, 3)` in AUC. That difference is well within the noise of five-fold cross-validation, so **we do not claim that the GAM predicts better than the GLM**. The natural splines in the GLM already capture the curvature that the data contain.
+Letting the age curve differ by sex lowers the log loss by `r round(ll_base - ll_sex, 4)`, more than the 0.001 margin, so the GAM with a separate age curve for each sex is kept. Compared with the logistic model that also has an age-by-sex term, the GAM is better by only `r round(ll_glm - ll_sex, 4)` in log loss and `r round(auc_gam - auc_glm, 3)` in AUC. Fold by fold, the GAM has the lower log loss in `r gvg_ll$folds_gam_better` of the 5 folds, but the average difference is small and its rough 95% interval (`r sprintf("%.4f", gvg_ll$diff_low)` to `r sprintf("%.4f", gvg_ll$diff_high)`) includes zero, so **we do not claim that the GAM predicts better than the GLM**. The natural splines in the GLM already capture the curvature that the data contain.
 
 ## Smooth effects
 

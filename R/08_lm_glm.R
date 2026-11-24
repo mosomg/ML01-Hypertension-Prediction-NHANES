@@ -166,5 +166,15 @@ oof_out <- data.frame(
 )
 write.csv(oof_out, "results/oof_lm_glm.csv", row.names = FALSE)
 
+# ---- Out-of-fold predictions of ALL candidates (fold-to-fold spread, 08d) ----
+# LM predictions stay on the scale of lm_response (log scale if lm_log).
+lm_all  <- data.frame(SEQN = train$SEQN, fold = train$fold,
+                      lm_response = train$lm_response, lm_oof)
+glm_all <- data.frame(SEQN = train$SEQN, fold = train$fold,
+                      hypertension = train$hypertension, glm_oof)
+write.csv(lm_all,  "results/oof_lm_candidates.csv",  row.names = FALSE)
+write.csv(glm_all, "results/oof_glm_candidates.csv", row.names = FALSE)
+
 cat("\nDone. Saved: results/cv_lm_models.csv, cv_glm_models.csv, coef_lm_base.csv,",
-    "coef_glm_base.csv, lm_influence.csv, oof_lm_glm.csv, results/models/lm_glm_models.rds\n")
+    "coef_glm_base.csv, lm_influence.csv, oof_lm_glm.csv, oof_lm_candidates.csv,",
+    "oof_glm_candidates.csv, results/models/lm_glm_models.rds\n")
