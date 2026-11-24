@@ -281,6 +281,64 @@ p10b <- ggplot(miss, aes(pct, variable)) +
   )
 save_fig(p10b, "fig_missingness.png", width = 7, height = 5)
 
+# ---- Figure 11: measured systolic pressure against the continuous predictors --
+# The linear model's response, shown on the log scale it is modelled on.
+# Smoothers are fitted separately for men and women (brief: smoothers on
+# exploratory graphs of the response against a predictor).
+sbp_long <- train |>
+  select(sbp, sex, all_of(names(vars))) |>
+  pivot_longer(all_of(names(vars)), names_to = "variable", values_to = "value") |>
+  mutate(variable = factor(variable, levels = names(vars), labels = unname(vars)))
+r_age_sbp <- cor(train$age, train$sbp, method = "spearman")
+
+p11 <- ggplot(sbp_long, aes(value, sbp, colour = sex, fill = sex)) +
+  geom_point(alpha = 0.08, size = 0.4) +
+  geom_smooth(method = "gam", formula = y ~ s(x, bs = "cs"),
+              linewidth = 1, alpha = 0.2) +
+  facet_wrap(~ variable, scales = "free_x", ncol = 3) +
+  scale_y_log10(breaks = c(80, 100, 120, 140, 160, 200)) +
+  scale_colour_manual(values = PAL_SEX) +
+  scale_fill_manual(values = PAL_SEX) +
+  labs(
+    title    = "Measured systolic pressure against the continuous predictors",
+    subtitle = wrap_text(sprintf("Age shows the clearest trend (Spearman %.2f with systolic pressure). Smoothers by sex, on the log scale used by the linear model", r_age_sbp), 90),
+    x = NULL, y = "Measured systolic pressure (mmHg, log scale)",
+    colour = NULL, fill = NULL,
+    caption = paste0(caption_base, "Smoother: GAM with 95% band, fitted on the log scale.")
+  )
+save_fig(p11, "fig_sbp_vs_predictors.png", width = 9, height = 5.5)
+
+# ---- Figure 12: diagnosis against cholesterol, income and sleep (smoothers) ---
+# Replaces the binned sleep plot in the report: one smoother per predictor,
+# with a rug that shows where the data are.
+weak <- c(cholesterol = "Total cholesterol (mg/dL)",
+          income_ratio = "Income-to-poverty ratio",
+          sleep = "Sleep (hours)")
+weak_long <- train |>
+  select(hypertension, all_of(names(weak))) |>
+  pivot_longer(-hypertension, names_to = "variable", values_to = "value") |>
+  mutate(variable = factor(variable, levels = names(weak), labels = unname(weak)))
+
+p12 <- ggplot(weak_long, aes(value, hypertension)) +
+  geom_hline(yintercept = overall, linetype = "dashed", colour = "grey50") +
+  geom_smooth(method = "gam", formula = y ~ s(x, bs = "cs"),
+              method.args = list(family = binomial),
+              colour = PAL_OUTCOME[["Hypertension"]],
+              fill   = PAL_OUTCOME[["Hypertension"]],
+              linewidth = 1.1, alpha = 0.18) +
+  geom_rug(sides = "b", alpha = 0.05, length = unit(0.03, "npc")) +
+  facet_wrap(~ variable, scales = "free_x", ncol = 3) +
+  scale_y_continuous(labels = scales::percent) +
+  coord_cartesian(ylim = c(0, 0.8)) +   # zoom only; does not drop data
+  labs(
+    title    = "Diagnosed hypertension against cholesterol, income and sleep",
+    subtitle = paste0("Dashed line: overall share (", round(100 * overall),
+                      "%). Unadjusted; the rug at the bottom shows where the data are"),
+    x = NULL, y = "Probability of diagnosed hypertension",
+    caption = paste0(caption_base, "Smoother: binomial GAM with 95% band.")
+  )
+save_fig(p12, "fig_weak_predictors.png", width = 9, height = 4)
+
 # ---- Table 1: descriptive statistics by outcome (training rows) --------------
 fmt_mean_sd <- function(x) sprintf("%.1f (%.1f)", mean(x), sd(x))
 fmt_n_pct   <- function(k, n) sprintf("%d (%.0f%%)", k, 100 * k / n)

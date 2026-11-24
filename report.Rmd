@@ -186,11 +186,11 @@ show_fig("fig_vigorous_days.png")
 
 Adults with no vigorous activity have the highest share (43%), against 14% to 29% for adults with one to seven days. These shares are unadjusted, and older adults are less active, so age explains part of the pattern. Since three quarters of the adults report zero days and the variable has only eight values, it enters the models as a single linear term.
 
-```{r fig-sleep, fig.cap="Share with diagnosed hypertension by hours of sleep."}
-show_fig("fig_sleep.png")
+```{r fig-weak, out.width="100%", fig.cap="Probability of diagnosed hypertension against total cholesterol, income-to-poverty ratio and sleep, with binomial smoothers; the rug at the bottom shows where the data are."}
+show_fig("fig_weak_predictors.png")
 ```
 
-Sleep shows only a faint U shape, and most intervals include the overall share. We let the GAM test whether the shape is real. The data do not record sleep apnoea, a major cause of hypertension, so a weak sleep effect is expected.
+Income ratio and sleep carry almost no unadjusted signal: their curves stay at the overall share, and the penalised smoother removes even the faint U shape that sleep shows when it is grouped into bands. Cholesterol is the exception. The share of diagnosed adults is higher at low cholesterol, where few people are, and close to the overall share elsewhere. Low cholesterol among diagnosed adults may reflect cholesterol-lowering medicine, which is common among people treated for high blood pressure; our data do not include it, so this remains a hypothesis. The GAM tests whether any of these shapes survive once age and the other predictors are taken into account. The data do not record sleep apnoea, a major cause of hypertension, so a weak sleep effect is expected.
 
 ## Categorical predictors
 
@@ -205,6 +205,14 @@ show_fig("fig_age_by_diabetes.png")
 ```
 
 The diabetes gap is largest between about 40 and 65 years and narrows at the ends. Cross-validation did not support an age-by-diabetes interaction, so the models keep one diabetes effect.
+
+## Measured systolic pressure
+
+```{r fig-sbp-pred, out.width="100%", fig.cap="Measured systolic pressure against the continuous predictors, with smoothers for men and women, on the log scale used by the linear model."}
+show_fig("fig_sbp_vs_predictors.png")
+```
+
+The response of the linear model gets its own view. Systolic pressure rises with age for both sexes, but much more steeply for women: they start more than 10 mmHg below men at age 20 and end higher at 80, which anticipates the age-by-sex interaction in the linear model. Against BMI the curves are nearly flat; among women they fall at very high BMI, where few people are and the band is wide. Cholesterol shows a slight rise, and income and sleep are flat. At most values of every predictor men measure higher than women, except at older ages. These unadjusted patterns match the linear model: a strong age effect that differs by sex, a weak BMI effect and a small cholesterol effect.
 
 ## Relationships between the variables
 
