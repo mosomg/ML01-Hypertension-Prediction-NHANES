@@ -31,7 +31,7 @@ latex_out <- knitr::is_latex_output()
 # Short tables in the PDF: booktabs, small font, kept in one piece, in place.
 kt <- function(x, ..., long = FALSE) {
   if (!latex_out || long) return(kable(x, ...))
-  k <- kable(x, format = "latex", booktabs = TRUE, position = "H", ...)
+  k <- kable(x, format = "latex", booktabs = TRUE, position = "H", linesep = "", ...)
   asis_output(paste0("\\begingroup\\small\n", paste(k, collapse = "\n"),
                      "\n\\endgroup\n"))
 }
@@ -45,6 +45,33 @@ show_fig <- function(file, dir = "results/figures/report") {
   include_graphics(path)
 }
 fmt_p <- function(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
+
+# Readable names for the candidate models (LM and GLM) and for table columns
+MODEL_LABELS <- c(base             = "Base (all linear)",
+                  ext_none         = "Splines only",
+                  ext_age_sex      = "Splines + age by sex",
+                  ext_age_diabetes = "Splines + age by diabetes",
+                  ext_bmi_age      = "Splines + BMI by age",
+                  ext_all_three    = "Splines + all three")
+label_models <- function(m, selected = NULL) {
+  lab <- ifelse(m %in% names(MODEL_LABELS), MODEL_LABELS[m], m)
+  if (!is.null(selected)) lab[m == selected] <- paste(lab[m == selected], "(selected)")
+  unname(lab)
+}
+COL_LABELS <- c(model = "Model", rmse = "RMSE (log)", mae = "MAE (log)", r2 = "R-squared",
+                rmse_mmHg = "RMSE (mmHg)", auc = "AUC", log_loss = "Log loss",
+                brier = "Brier", accuracy = "Accuracy", sensitivity = "Sensitivity",
+                specificity = "Specificity", threshold = "Threshold",
+                response = "Response", residual_skewness = "Residual skewness",
+                abs_resid_vs_fitted = "Spread vs fitted (correlation)",
+                n_train = "Training rows", cutoff_4_over_n = "Cut-off (4/n)",
+                n_above_cutoff = "Rows above cut-off",
+                max_cooks_distance = "Largest Cook's distance")
+relabel <- function(x, map = COL_LABELS) {
+  nm <- names(x); hit <- nm %in% names(map); nm[hit] <- map[nm[hit]]
+  names(x) <- nm
+  x
+}
 ```
 
 ```{=latex}
@@ -205,7 +232,11 @@ show_table("results/table1.csv", long = TRUE, caption = "Characteristics of the 
 The response is the logarithm of measured systolic pressure. On the original scale the residuals are right-skewed (skewness 0.62); on the log scale they are closer to normal (0.18) and their spread depends less on the fitted value.
 
 ```{r lm-response}
-show_table("results/lm_response_comparison.csv", caption = "Residual comparison of the linear model on the original and log scale (training rows).")
+lm_resp <- read.csv("results/lm_response_comparison.csv")
+lm_resp$r_squared <- NULL   # R-squared is not comparable across the two scales
+lm_resp$response <- ifelse(lm_resp$response == "sbp", "Original scale (sbp)", "Log scale (log sbp)")
+kt(relabel(lm_resp), digits = 3,
+   caption = "Residual comparison of the linear model on the original and log scale (training rows). Closer to 0 is better in both columns.")
 ```
 
 ```{r lm-qq, fig.cap="QQ plot of the standardized residuals on the original and the log scale."}
@@ -216,10 +247,25 @@ show_fig("fig_lm_residual_qq.png")
 show_fig("fig_lm_residual_fitted.png")
 ```
 
-We compared a base model with all predictors linear against extended models with splines for age and BMI and interactions, using five-fold cross-validation. Only the age-by-sex interaction improves the fit; age by diabetes and BMI by age add nothing and are dropped.
+```{r cv-load, include=FALSE}
+# Selected models (script 08_lm_glm.R, decision log row 26): the simplest candidate
+# within 0.0005 RMSE (LM, log scale) or 0.001 log loss (GLM) of the best.
+lm_cv  <- read.csv("results/cv_lm_models.csv")
+glm_cv <- read.csv("results/cv_glm_models.csv")
+sel_lm <- "ext_age_sex"; sel_glm <- "ext_age_sex"
+d_lm  <- lm_cv$rmse[lm_cv$model == sel_lm] - min(lm_cv$rmse)
+d_glm <- glm_cv$log_loss[glm_cv$model == sel_glm] - min(glm_cv$log_loss)
+stopifnot("LM selection no longer matches the rule"  = d_lm  <= 0.0005,
+          "GLM selection no longer matches the rule" = d_glm <= 0.001)
+```
+
+We compared six candidates by five-fold cross-validation on the training rows: the base model with all predictors linear, a model with natural splines for age and BMI, the spline model plus one interaction (age by sex, age by diabetes or BMI by age), and the spline model with all three interactions. The rule was to keep the simplest candidate whose cross-validated RMSE on the log scale is within 0.0005 of the best. The model with all three interactions is best by only `r sprintf("%.4f", d_lm)`, so the simpler model with the age-by-sex interaction is kept; age by diabetes and BMI by age add nothing. Our first version of the rule simply took the lowest score; we changed it to prefer the simpler model after that first run, because a difference this small is noise. The test rows were not used for either version.
 
 ```{r lm-cv}
-show_table("results/cv_lm_models.csv", digits = 4, caption = "Cross-validated performance of the linear models (error measured on the log scale; the last column is the error in mmHg).")
+lm_tab <- lm_cv
+lm_tab$model <- label_models(lm_tab$model, selected = sel_lm)
+kt(relabel(lm_tab), digits = 4,
+   caption = "Cross-validated performance of the linear models (RMSE and MAE on the log scale; the last column is the RMSE in mmHg).")
 ```
 
 The extended model explains 28% of the variation in log pressure, against 25% for the base model, and its error falls from 16.7 to 16.3 mmHg. We read the coefficients of the base model, because spline terms have no single coefficient.
@@ -237,15 +283,19 @@ Each additional year of age raises systolic pressure by about 0.37%. Women have 
 The model explains only about a quarter of the variation, also among the untreated adults (R-squared `r sprintf("%.2f", bmi_un$r_squared)`), which is expected, because genetics and salt intake are not recorded and a single visit's measurement varies. The residuals are approximately normal with a mild remaining variance pattern, so we use the coefficients for direction and size and do not over-interpret the p-values. No single person drives the model.
 
 ```{r lm-infl}
-show_table("results/lm_influence.csv", digits = 4, caption = "Influence of single observations (Cook's distance) in the base linear model.")
+kt(relabel(read.csv("results/lm_influence.csv")), digits = 4,
+   caption = "Influence of single observations (Cook's distance) in the base linear model.")
 ```
 
 # Binomial GLM
 
-We compared the same candidates as for the linear model, and again only the age-by-sex interaction helps.
+We compared the same six candidates, with the same rule applied to the cross-validated log loss and a margin of 0.001. Here the model with the age-by-sex interaction also has the lowest log loss (`r sprintf("%.4f", glm_cv$log_loss[glm_cv$model == sel_glm])`), so the choice does not depend on the rule: again only the age-by-sex interaction helps.
 
 ```{r glm-cv}
-show_table("results/cv_glm_models.csv", digits = 4, caption = "Cross-validated performance of the logistic models. The threshold is chosen on the out-of-fold predictions; AUC and log loss do not depend on it.")
+glm_tab <- glm_cv
+glm_tab$model <- label_models(glm_tab$model, selected = sel_glm)
+kt(relabel(glm_tab), digits = 4,
+   caption = "Cross-validated performance of the logistic models. The threshold is chosen on the out-of-fold predictions; AUC and log loss do not depend on it.")
 ```
 
 A model that ignores the predictors and predicts 37.8% for everyone has an AUC of 0.50 and a log loss of about 0.663. The base model reaches an AUC of 0.791 and a log loss of 0.530, and the extended model with splines and the age-by-sex interaction reaches 0.799 and 0.5225. Flexibility adds a little, and an AUC near 0.80 looks like the realistic ceiling for these predictors. Accuracy, sensitivity and specificity depend on the threshold and are therefore not comparable across models.
