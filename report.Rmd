@@ -1,5 +1,5 @@
 ---
-title: "Predicting Hypertension from NHANES 2017 to 2018"
+title: "Predicting Diagnosed Hypertension from NHANES 2017 to 2018"
 subtitle: "Applied Machine Learning and Predictive Modelling 1, HS26"
 author: "Michele Mogos, Esteban Pena"
 date: "`r format(Sys.Date(), '%d %B %Y')`"
@@ -127,7 +127,19 @@ vars <- data.frame(
 kt(vars, caption = "The 12 predictors.")
 ```
 
-Waist circumference is kept in the data and must be present, but it is not used as a predictor because it is almost the same variable as BMI (see the correlation figure below).
+```{r waist-count, include=FALSE}
+# Adults who have every model variable but are excluded only because waist is missing
+adults_all <- readRDS("data/processed/adults_all.rds")
+pred_cols  <- c("age", "sex", "race", "education", "income_ratio", "bmi", "cholesterol",
+                "sleep", "vigorous_days", "smoking", "alcohol", "diabetes")
+ok_wo_waist <- !is.na(adults_all$hypertension) & !is.na(adults_all$sbp) &
+  complete.cases(adults_all[, pred_cols])
+n_waist_only <- sum(ok_wo_waist & is.na(adults_all$waist))
+```
+
+Waist circumference is kept in the data and must be present, but it is not used as a predictor because it is almost the same variable as BMI (see the correlation figure below). Requiring it excludes `r n_waist_only` adults (`r sprintf("%.1f%%", 100 * n_waist_only / sum(ok_wo_waist))`) who have every other model variable; the loss is small, so we kept the rule.
+
+A few coding choices follow the NHANES questionnaires. NHANES top-codes age at 80. Adults told they have borderline diabetes are counted as not having diabetes. Alcohol "None" covers adults who never drank and those who had no drink in the past year; "Light" means less than once a week and "Regular" at least once a week. Adults who report no vigorous recreational activity have 0 days. Smoking is "Never" for fewer than 100 cigarettes in a lifetime, "Former" for those who no longer smoke and "Current" for daily or occasional smokers. Sleep is the usual number of hours on workdays; NHANES records under 3 hours as 2 and 14 hours or more as 14.
 
 ## Training and test data
 
@@ -237,6 +249,8 @@ show_table("results/table1.csv", long = TRUE, caption = "Characteristics of the 
 
 # Linear model
 
+*Michele Mogos took the lead on this method.*
+
 The response is the logarithm of measured systolic pressure. On the original scale the residuals are right-skewed (skewness 0.62); on the log scale they are closer to normal (0.18) and their spread depends less on the fitted value.
 
 ```{r lm-response}
@@ -331,7 +345,7 @@ kt(lm_coef, digits = c(0, 4, 4, 4, 0, 2), long = TRUE,
    caption = "Base linear model. The last column is the percentage change in systolic pressure.")
 ```
 
-Each additional year of age raises systolic pressure by about 0.37%. Women have about 4% lower pressure than men in this model without interaction. Non-Hispanic Black adults are about 5% and Asian adults about 2% higher than non-Hispanic White adults, and college graduates are about 3% lower than adults with the lowest education. Former and current smokers have slightly lower pressure than never-smokers, which is unexpected and should not be over-interpreted. BMI and diabetes show almost no effect on measured pressure (0.03% per BMI unit; -0.2% for diabetes, neither significant), although both strongly predict the diagnosis. To check whether treatment hides these effects, we refitted the base model on the `r format(bmi_un$n, big.mark = ",")` training adults who take no blood-pressure medicine. The BMI effect becomes clearer (`r sprintf("%.2f", bmi_un$pct_change)`% per unit, interval `r sprintf("%.2f", bmi_un$pct_low)` to `r sprintf("%.2f", bmi_un$pct_high)`, against `r sprintf("%.2f", bmi_all$pct_change)`% in all adults) but stays small, and diabetes still shows no effect. The intervals overlap, so treatment explains at most part of the gap between measured pressure and diagnosis. Medication is used only in this check, never as a predictor of the diagnosis, because taking medicine implies a diagnosis.
+Each additional year of age raises systolic pressure by about 0.37%. Women have about 4% lower pressure than men in this model without interaction. Non-Hispanic Black adults are about 5% and Asian adults about 2% higher than non-Hispanic White adults, and college graduates are about 3% lower than adults with the lowest education. Cholesterol has a small but clear effect on measured pressure, about `r sprintf("%.1f", 100 * (exp(40 * lm_coef$estimate[lm_coef$term == "cholesterol"]) - 1))`% for a difference of 40 mg/dL (about one standard deviation), although it does not predict the diagnosis in the GLM or the GAM. Former and current smokers have slightly lower pressure than never-smokers, which is unexpected and should not be over-interpreted. BMI and diabetes show almost no effect on measured pressure (0.03% per BMI unit; -0.2% for diabetes, neither significant), although both strongly predict the diagnosis. To check whether treatment hides these effects, we refitted the base model on the `r format(bmi_un$n, big.mark = ",")` training adults who take no blood-pressure medicine. The BMI effect becomes clearer (`r sprintf("%.2f", bmi_un$pct_change)`% per unit, interval `r sprintf("%.2f", bmi_un$pct_low)` to `r sprintf("%.2f", bmi_un$pct_high)`, against `r sprintf("%.2f", bmi_all$pct_change)`% in all adults) but stays small, and diabetes still shows no effect. The intervals overlap, so treatment explains at most part of the gap between measured pressure and diagnosis. Medication is used only in this check, never as a predictor of the diagnosis, because taking medicine implies a diagnosis.
 
 The model explains only about a quarter of the variation, also among the untreated adults (R-squared `r sprintf("%.2f", bmi_un$r_squared)`), which is expected, because genetics and salt intake are not recorded and a single visit's measurement varies. The residuals are approximately normal with a mild remaining variance pattern, so we use the coefficients for direction and size and do not over-interpret the p-values. No single person drives the model.
 
@@ -341,6 +355,8 @@ kt(relabel(read.csv("results/lm_influence.csv")), digits = 4,
 ```
 
 # Binomial GLM
+
+*Michele Mogos took the lead on this method.*
 
 We compared the same six candidates, with the same rule applied to the cross-validated log loss and a margin of 0.001. Here the model with the age-by-sex interaction also has the lowest log loss (`r sprintf("%.4f", glm_cv$log_loss[glm_cv$model == sel_glm])`), so the choice does not depend on the rule: again only the age-by-sex interaction looks useful.
 
@@ -358,7 +374,7 @@ kt(pair_tab(glm_pair, sel_glm),
    caption = "Fold-by-fold comparison of each logistic model with the selected one: difference in log loss; a positive value means worse than the selected model.")
 ```
 
-A model that ignores the predictors and predicts 37.8% for everyone has an AUC of 0.50 and a log loss of about 0.663. The base model reaches an AUC of 0.791 and a log loss of 0.530, and the extended model with splines and the age-by-sex interaction reaches 0.799 and 0.5225. Flexibility adds a little, and an AUC near 0.80 looks like the realistic ceiling for these predictors. Accuracy, sensitivity and specificity depend on the threshold and are therefore not comparable across models.
+A model that ignores the predictors and predicts 37.8% for everyone has an AUC of 0.50 and a log loss of about 0.663. The base model reaches an AUC of 0.791 and a log loss of 0.530, and the extended model with splines and the age-by-sex interaction reaches 0.799 and 0.5225. Flexibility adds a little: as the GAM below confirms, flexible models on these predictors land near an AUC of 0.80, which suggests that this is about how much information the predictors carry about the diagnosis. Accuracy, sensitivity and specificity depend on the threshold and are therefore not comparable across models.
 
 ```{r glm-age-sex, fig.pos="H", fig.cap="Probability of diagnosed hypertension predicted by the selected logistic model across age, for men and women, with the other predictors held at the same typical adult as for the linear model."}
 show_fig("fig_glm_age_sex.png")
@@ -374,9 +390,11 @@ kt(glm_coef, digits = c(0, 3, 3, 3, 3, 0), long = TRUE,
    caption = "Base logistic model: odds ratios with 95% confidence intervals.")
 ```
 
-Each year of age multiplies the odds of a diagnosis by 1.059 (about 1.8 per ten years), and each BMI unit by 1.063. Diabetes more than doubles the odds (2.33, interval 1.83 to 2.98). Compared with non-Hispanic White adults, non-Hispanic Black adults have 1.86 times the odds and Mexican American adults 0.62 times. Each day of vigorous activity lowers the odds by about 7% (0.93). Sex, education, income, cholesterol, sleep, smoking and alcohol show no clear effect once age and the other variables are in the model, which confirms that their raw differences in the exploratory figures mostly reflect age.
+Each year of age multiplies the odds of a diagnosis by 1.059 (about 1.8 per ten years), and each BMI unit by 1.063 (about 1.36 for 5 units). Diabetes more than doubles the odds (2.33, interval 1.83 to 2.98). Part of this may be detection rather than risk: adults with diagnosed diabetes see a doctor regularly, so high blood pressure is more likely to be found and recorded. Compared with non-Hispanic White adults, non-Hispanic Black adults have 1.86 times the odds and Mexican American adults 0.62 times. Each day of vigorous activity lowers the odds by about 7% (0.93). Sex, education, income, cholesterol, sleep, smoking and alcohol show no clear effect once age and the other variables are in the model, which confirms that their raw differences in the exploratory figures mostly reflect age.
 
 # GAM
+
+*Michele Mogos took the lead on this method.*
 
 ```{r gam-load}
 gam_cv  <- read.csv("results/cv_gam.csv")
@@ -458,6 +476,8 @@ kt(par_tab, digits = 2, long = TRUE,
 The parametric terms agree with the binomial GLM. Diabetes has the largest effect (odds ratio about 2.35), followed by non-Hispanic Black ethnicity (about 1.87) relative to non-Hispanic White adults, and Mexican American adults have lower odds (about 0.55). More days of vigorous activity go with slightly lower odds, and former smokers have slightly higher odds. The coefficient for sex alone is not significant. Because each sex has its own age curve, and each curve is centred on that sex's own data, this coefficient only compares men and women on average over the ages in the sample; how the gap changes with age is carried by the two age curves in the figure above, so the coefficient should not be read as the sex effect at any particular age. As in the other models, these are associations in cross-sectional data and not causal effects, and a diagnosis also depends on having seen a doctor (see Limitations).
 
 # Support vector machine (SVM)
+
+*Esteban Pena took the lead on this method.*
 
 The SVM analysis nas modelling consists of the following steps:
 
@@ -1055,6 +1075,8 @@ The trained model was saved as `results/models/svm.rds`.
 
 # Neural network (NN)
 
+*Esteban Pena took the lead on this method.*
+
 A feedforward neural network with one hidden layer was implemented using the `nnet` package in R. The objective is to investigate whether a neural network can capture nonlinear relationships between predictors and provide competitive predictive performance compared with the GLM, GAM, and SVM.
 
 The analysis follows the existing modelling framework and consists of the following steps:
@@ -1313,5 +1335,5 @@ Cross-validated log loss will be used as the primary model-selection criterion, 
 | Model | Lead |
 |---|---|
 | Linear model, binomial GLM and GAM | Michele Mogos |
-| SVM | [Name] |
-| Neural network | [Name] |
+| SVM | Esteban Pena |
+| Neural network | Esteban Pena |
