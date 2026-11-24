@@ -268,7 +268,31 @@ kt(relabel(lm_tab), digits = 4,
    caption = "Cross-validated performance of the linear models (RMSE and MAE on the log scale; the last column is the RMSE in mmHg).")
 ```
 
-The extended model explains 28% of the variation in log pressure, against 25% for the base model, and its error falls from 16.7 to 16.3 mmHg. We read the coefficients of the base model, because spline terms have no single coefficient.
+```{r effects-load, include=FALSE}
+# Age-by-sex effects of the selected LM and GLM (script 08c_effect_plots.R),
+# for a typical adult: training median for numbers, most common level for categories.
+eff  <- read.csv("results/effects_age_sex.csv")
+effs <- read.csv("results/effects_age_sex_summary.csv")
+gv   <- function(col, s) effs[[col]][effs$sex == s]
+mm   <- function(x) sprintf("%.0f", x)            # mmHg, no decimals
+d1   <- function(x) sprintf("%.1f", x)            # one decimal
+pc   <- function(x) sprintf("%.0f%%", 100 * x)    # probability as a percentage
+cross_age <- function(mod) {                      # first age where women are higher
+  e <- eff[eff$model == mod, ]
+  f <- e$fit[e$sex == "Female"]; m <- e$fit[e$sex == "Male"]
+  a <- e$age[e$sex == "Female"]
+  i <- which(f > m)
+  if (length(i)) min(a[i]) else NA
+}
+```
+
+The extended model explains 28% of the variation in log pressure, against 25% for the base model, and its error falls from 16.7 to 16.3 mmHg. Its spline terms have no single coefficient, so we show its age effect as a curve for men and women.
+
+```{r lm-age-sex, fig.cap="Systolic pressure predicted by the selected linear model across age, for men and women, with the other predictors held at a typical adult (training median for numeric predictors, most common level for categorical ones)."}
+show_fig("fig_lm_age_sex.png")
+```
+
+For a typical adult, the model predicts a systolic pressure of `r mm(gv("sbp_30", "Male"))` mmHg for a man aged 30 and `r mm(gv("sbp_70", "Male"))` mmHg at 70, about `r d1(gv("sbp_per_decade", "Male"))` mmHg more per decade. For women the rise is steeper, from `r mm(gv("sbp_30", "Female"))` to `r mm(gv("sbp_70", "Female"))` mmHg, about `r d1(gv("sbp_per_decade", "Female"))` mmHg per decade. Women start about `r mm(gv("sbp_30", "Male") - gv("sbp_30", "Female"))` mmHg lower and `r if (gv("sbp_70", "Female") > gv("sbp_70", "Male")) paste0("overtake men from about age ", cross_age("LM")) else "stay lower at all ages"`. This is the age-by-sex interaction that cross-validation selected, and the narrow bands show that its shape is well estimated. For the other predictors we read the coefficients of the base model, where each predictor has a single coefficient.
 
 ```{r lm-coef}
 lm_coef <- read.csv("results/coef_lm_base.csv")
@@ -299,6 +323,12 @@ kt(relabel(glm_tab), digits = 4,
 ```
 
 A model that ignores the predictors and predicts 37.8% for everyone has an AUC of 0.50 and a log loss of about 0.663. The base model reaches an AUC of 0.791 and a log loss of 0.530, and the extended model with splines and the age-by-sex interaction reaches 0.799 and 0.5225. Flexibility adds a little, and an AUC near 0.80 looks like the realistic ceiling for these predictors. Accuracy, sensitivity and specificity depend on the threshold and are therefore not comparable across models.
+
+```{r glm-age-sex, fig.cap="Probability of diagnosed hypertension predicted by the selected logistic model across age, for men and women, with the other predictors held at the same typical adult as for the linear model."}
+show_fig("fig_glm_age_sex.png")
+```
+
+The same interaction appears on the probability of a diagnosis. For a typical adult, the predicted probability rises from `r pc(gv("p_30", "Male"))` at age 30 to `r pc(gv("p_70", "Male"))` at 70 for men, and from `r pc(gv("p_30", "Female"))` to `r pc(gv("p_70", "Female"))` for women, about `r sprintf("%.0f", 100 * gv("p_per_decade", "Male"))` and `r sprintf("%.0f", 100 * gv("p_per_decade", "Female"))` percentage points per decade. Women start at about half the men's probability and `r if (gv("p_70", "Female") > gv("p_70", "Male")) paste0("overtake them from about age ", cross_age("GLM")) else "stay lower at all ages"`, the same pattern as in the exploratory Figure 4. Unlike for measured pressure, the two bands overlap from middle age onwards, so the exact crossing point is uncertain. As for the linear model, we read the other predictors from the base model, where each has a single odds ratio.
 
 ```{r glm-coef}
 glm_coef <- read.csv("results/coef_glm_base.csv")
