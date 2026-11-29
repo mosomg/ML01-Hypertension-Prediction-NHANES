@@ -475,614 +475,201 @@ kt(par_tab, digits = 2, long = TRUE,
 
 The parametric terms agree with the binomial GLM. Diabetes has the largest effect (odds ratio about 2.35), followed by non-Hispanic Black ethnicity (about 1.87) relative to non-Hispanic White adults, and Mexican American adults have lower odds (about 0.55). More days of vigorous activity go with slightly lower odds, and former smokers have slightly higher odds. The coefficient for sex alone is not significant. Because each sex has its own age curve, and each curve is centred on that sex's own data, this coefficient only compares men and women on average over the ages in the sample; how the gap changes with age is carried by the two age curves in the figure above, so the coefficient should not be read as the sex effect at any particular age. As in the other models, these are associations in cross-sectional data and not causal effects, and a diagnosis also depends on having seen a doctor (see Limitations).
 
+
+
 # Support vector machine (SVM)
 
 *Esteban Pena took the lead on this method.*
 
-The SVM analysis nas modelling consists of the following steps:
+```{r svm-load-results, include=FALSE}
+svm_cv <- read.csv("results/cv_svm.csv")
+svm_refined <- read.csv("results/cv_svm_refined.csv")
+svm_folds <- read.csv("results/cv_svm_folds.csv")
+svm_summary <- read.csv("results/svm_summary.csv")
+svm_threshold <- readRDS("results/models/svm_threshold.rds")
 
-1. Loading the existing model-ready training dataset.
-2. Defining the binary classification outcome and predictors.
-3. Fitting an initial linear SVM with a cost parameter of 1.
-4. Defining linear and radial kernel configurations.
-5. Evaluating different cost and gamma parameters.
-6. Performing five-fold cross-validation using the existing folds.
-7. Save the final model for later comparison
+svm_age <- read.csv("results/effects_svm_age_sex.csv")
+svm_bmi <- read.csv("results/effects_svm_bmi_sex.csv")
 
-The final SVM was trained using the complete training dataset with the selected RBF kernel, cost parameter, and gamma value.
+# Best linear configuration
+svm_linear <- subset(svm_cv, kernel == "linear")
+svm_linear <- svm_linear[
+  which.min(svm_linear$log_loss), , drop = FALSE
+]
 
+# Best initial configuration
+svm_initial <- svm_cv[
+  which.min(svm_cv$log_loss), , drop = FALSE
+]
 
-## 1. Loading the existing model-ready training dataset.
+# Selected refined configuration
+svm_best <- svm_refined[
+  which.min(svm_refined$log_loss), , drop = FALSE
+]
 
-The SVM analysis uses the previously prepared dataset`model_data.rds`, which is loaded through the shared
-`load_model_data()` function defined in `R/functions.R`.The dataset already contains training and test observations assigned during an earlier stage of the project.
+# Formatting functions
+svm_fmt <- function(x, digits = 4) {
+  formatC(x, format = "f", digits = digits)
+}
 
-For the SVM analysis, only the existing training observations are extracted. No additional train/test split is performed.The training dataset is used to fit the SVM models and perform cross-validation using the previously assigned folds.
+svm_pct <- function(x, digits = 2) {
+  paste0(svm_fmt(100 * x, digits), "%")
+}
 
-```{r}
-# Load shared functions and SVM package
-source("R/functions.R")
-library(e1071)
+# Extract probabilities from saved effect curves
+svm_prob_at <- function(df, variable, value, group) {
+  d <- df[df$sex == group, ]
 
-# Load prepared model data
-data <- load_model_data()
+  approx(
+    x = d[[variable]],
+    y = d$probability,
+    xout = value
+  )$y
+}
 
-# Extract existing training observations
-data.train <- data$train
+# Predicted probabilities at selected ages
+svm_male_30 <- svm_prob_at(svm_age, "age", 30, "Male")
+svm_male_70 <- svm_prob_at(svm_age, "age", 70, "Male")
+svm_female_30 <- svm_prob_at(svm_age, "age", 30, "Female")
+svm_female_70 <- svm_prob_at(svm_age, "age", 70, "Female")
 
-# Check the class distribution
-table(data.train$hypertension_f)
-```
-The class distribution is inspected to understand the number of participants with and without hypertension in the training dataset.
-
-### 2. Defining the Prediction Target and Predictors
-
-The objective of the SVM is to predict hypertension status as a binary classification problem.
-
-The target variable `hypertension_f` is a factor containing two categories:
-
-- `No`: Participant without diagnosed hypertension.
-- `Yes`: Participant with diagnosed hypertension.
-
-The factor representation is required because `e1071::svm()` uses a categorical response to perform classification rather than regression.
-
-The predictors are defined using the existing `PREDICTORS`object from `R/functions.R`. This ensures that the SVM uses the same explanatory variables as the other classification models in the project.
-
-```{r}
-# Define target and predictors
-f_svm <- reformulate(
-  PREDICTORS,
-  response = "hypertension_f"
-)
-
-print(f_svm)
-```
-
-### 3. Training a Baseline Linear SVM
-
-An initial SVM model is trained using a linear kernel and a cost parameter of \(C = 1\).
-
-The purpose of this baseline model is to establish an initial classification model before comparing different kernels and hyperparameter settings.
-
-```{r}
-# Train baseline linear SVM
-svm_simple <- svm(
-  formula = f_svm,
-  data = data.train,
-  kernel = "linear",
-  cost = 1,
-  scale = TRUE,
-  probability = TRUE
-)
-
-print(svm_simple)
+# Predicted probabilities at selected BMI values
+svm_male_bmi25 <- svm_prob_at(svm_bmi, "bmi", 25, "Male")
+svm_male_bmi40 <- svm_prob_at(svm_bmi, "bmi", 40, "Male")
+svm_female_bmi25 <- svm_prob_at(svm_bmi, "bmi", 25, "Female")
+svm_female_bmi40 <- svm_prob_at(svm_bmi, "bmi", 40, "Female")
 ```
 
-The model uses the following settings:
+## Model specification and tuning
 
-- `kernel = "linear"`: Specifies a linear decision boundary.
-- `cost = 1`: Sets the initial regularization parameter.
-- `scale = TRUE`: Standardizes numerical predictors.
-- `probability = TRUE`: Enables class probability estimation.
+The support vector machine (SVM) was used to predict self-reported diagnosis (ever told by a doctor that they have hypertension). The objective was to investigate whether a flexible nonlinear classification model provides additional predictive value that could support the prioritisation of blood pressure screening invitations.
 
-The cost parameter \(C\) controls the trade-off between maximizing the margin and penalizing margin violations.Smaller values of \(C\) allow more margin violations and apply stronger regularization. Larger values penalize violations more strongly, potentially increasing the risk of overfitting.The initial value of \(C = 1\) is used as a baseline andis not assumed to be optimal.
+The SVM uses the same 12 predictors, training dataset and five predefined cross-validation folds as the other classification models. Models were fitted using `e1071::svm()`, with numerical predictors standardised within each training fold to prevent information leakage from validation observations. Probability estimation was enabled to allow evaluation using log loss and the Brier score.
 
+Linear and radial basis function (RBF) kernels were compared. The linear kernel provides a simpler decision boundary, whereas the RBF kernel can capture nonlinear relationships and interactions without explicitly specifying them. The cost parameter \(C\) controls the penalty for margin violations, while \(\gamma\) controls the locality of the RBF kernel. Smaller values of \(C\) imply stronger regularisation, whereas smaller values of \(\gamma\) generally produce smoother decision boundaries.
 
-### 4. Defining Kernel and Hyperparameter Combinations
+The initial search evaluated \(C\) values of 0.1, 1 and 10 for both kernels and \(\gamma\) values of 0.01, 0.1 and 1 for the RBF kernel. Logarithmic spacing was chosen to explore different orders of magnitude before conducting a more focused search.
 
-To investigate whether different SVM configurations improve the prediction of diagnosed hypertension, an initial hyperparameter grid was constructed.
+The initial search selected an RBF configuration with \(C\) = `r svm_initial$cost` and \(\gamma\) = `r svm_fmt(svm_initial$gamma, 3)`. Both parameters were located at the boundaries of the initial grid, motivating an investigation of higher cost values and lower gamma values. The refined search therefore evaluated \(C\) values of 1, 3, 10, 30 and 100 and \(\gamma\) values of 0.001, 0.003, 0.01 and 0.03.
 
-#### Kernel Selection
+In total, `r nrow(svm_cv)` initial and `r nrow(svm_refined)` refined configurations were evaluated using five-fold cross-validation. A fixed random seed was set before each search to improve reproducibility.
 
-Two kernel functions were considered:
+Model selection was based on log loss calculated from out-of-fold (OOF) predicted probabilities. Classification thresholds were determined using Youden's J statistic, which balances sensitivity and specificity. The independent test dataset was not used for model selection or threshold optimisation.
 
-- **Linear kernel:** Produces a linear decision boundary in the predictor feature space. It serves as a relatively simple baseline for classification.
+## Cross-validation results
 
-- **Radial Basis Function (RBF) kernel:** Allows nonlinear decision boundaries and can capture more complex relationships between demographic, socioeconomic, health-related, and lifestyle predictors.
+```{r svm-results-table, echo=FALSE, results='asis'}
+svm_column <- function(x) {
+  c(
+    if (x$kernel == "radial") "RBF" else "Linear",
+    format(x$cost, trim = TRUE),
+    if (is.na(x$gamma)) "-" else svm_fmt(x$gamma, 3),
+    svm_fmt(x$auc),
+    svm_fmt(x$log_loss),
+    svm_fmt(x$brier),
+    svm_pct(x$accuracy),
+    svm_pct(x$sensitivity),
+    svm_pct(x$specificity),
+    svm_fmt(x$threshold, 3)
+  )
+}
 
-The linear and RBF kernels were selected to compare a relatively simple classification approach with a more flexible nonlinear alternative.A polynomial kernel was not included in the initial analysis to limit the number of hyperparameters requiring optimization. The RBF kernel was considered a suitable nonlinear alternative without introducing an additional polynomial degree parameter.
-
-#### Hyperparameter Selection
-
-Two hyperparameters were considered:
-
-**Cost parameter (\(C\))**
-
-The cost parameter controls the trade-off between maximizing the classification margin and penalizing margin violations.
-
-- Smaller values of \(C\) allow more margin violations and impose stronger regularization.
-- Larger values of \(C\) penalize margin violations more strongly, potentially increasing model complexity.
-
-For both kernels, the cost parameter was evaluated at:
-
-\[
-C \in \{0.1, 1, 10\}
-\]
-
-**Gamma parameter (\(\gamma\))**
-
-For the RBF kernel, gamma controls how rapidly the similarity between observations decreases as their distance increases.
-
-- Smaller gamma values generally produce smoother nonlinear decision boundaries.
-- Larger gamma values allow more localized and potentially more complex boundaries.
-
-Gamma was evaluated at:
-
-\[
-\gamma \in \{0.01, 0.1, 1\}
-\]
-
-Gamma was not tuned for the linear kernel because it does not affect the linear kernel used in this analysis.
-
-#### Justification for the Logarithmic Grid
-
-The initial hyperparameter values were selected using a logarithmically spaced grid. For both cost and gamma, consecutive values differ by a factor of 10. This approach allows the evaluation of different orders of magnitude rather than examining only small numerical changes between parameters. Logarithmic spacing was chosen because the optimal values of \(C\) and \(\gamma\) were unknown before model tuning.It provides a computationally manageable starting point for exploring different levels of regularization and kernel flexibility.The selected values were not derived directly from the NHANES dataset but were defined as an initial exploratory search range.
-
-#### R Implementation
-
-The candidate configurations were generated using `expand.grid()`.
-
-```{r}
-# Define candidate hyperparameter combinations
-
-grid <- rbind(
-  expand.grid(
-    kernel = "linear",
-    cost = c(0.1, 1, 10),
-    gamma = NA_real_
+svm_table <- data.frame(
+  Metric = c(
+    "Kernel",
+    "Cost",
+    "Gamma",
+    "ROC-AUC",
+    "Log loss",
+    "Brier score",
+    "Accuracy",
+    "Sensitivity",
+    "Specificity",
+    "Youden threshold"
   ),
-  expand.grid(
-    kernel = "radial",
-    cost = c(0.1, 1, 10),
-    gamma = c(0.01, 0.1, 1)
-  )
+  `Best linear` = svm_column(svm_linear),
+  `Initial best` = svm_column(svm_initial),
+  `Selected RBF` = svm_column(svm_best),
+  check.names = FALSE
 )
 
-# Display candidate configurations
-print(grid)
-```
-
-The grid contains 12 candidate configurations:
-
-- Three linear SVM configurations with different cost values.
-- Nine RBF SVM configurations combining three cost values with three gamma values.
-
-For the linear kernel, gamma is represented by `NA` because it is not applicable.
-
-These configurations were subsequently evaluated using five-fold cross-validation with the predefined training folds.
-
-Cross-validated log loss was used as the primary criterion for selecting the best-performing SVM configuration, ensuring consistency with the evaluation strategy applied to the other classification models in the project.
-
-
-
-### 5. Initial Cross-Validation and Hyperparameter Evaluation
-
-To evaluate the predictive performance of the 12 SVM configurations, five-fold cross-validation was performed using the predefined training folds. The same cross-validation approach was used for the SVM as for the other classification models in the project,ensuring methodological consistency.
-
-For each hyperparameter configuration, the model was trained on four folds and evaluated on the remaining fold. This process was repeated five times, generating
-out-of-fold (OOF) predicted probabilities for every training observation.Numerical predictors were standardized within each training fold using `scale = TRUE`. This ensured that the validation observations were not used to estimate the scaling parameters.
-
-#### Classification Threshold
-
-Following the approach implemented for the GLM and GAM, Youden's J statistic was used to select a classification threshold for each SVM configuration.
-
-Youden's J is defined as:
-\[
-J = \text{Sensitivity} + \text{Specificity} - 1
-\]
-
-The threshold maximizing this statistic was selected using the predefined `youden_threshold()` function. This allowed the sensitivity and specificity of each
-model to be evaluated using a threshold determined from its OOF predictions rather than automatically applying the default threshold of 0.5.The primary model selection criterion remained log loss, which evaluates predicted probabilities independentlyof the classification threshold.
-
-#### R Implementation
-
-The following code implements the initial five-fold cross-validation.
-
-```{r}
-#| label: svm-initial-cv-code
-#| eval: false
-
-# Extract predicted hypertension probabilities
-predict_svm <- function(model, newdata) {
-
-  pred <- predict(
-    model,
-    newdata = newdata,
-    probability = TRUE
+kt(
+  svm_table,
+  row.names = FALSE,
+  align = c("l", "r", "r", "r"),
+  caption = paste(
+    "Cross-validated performance of the best linear,",
+    "initial and refined SVM configurations."
   )
-
-  probs <- attr(pred, "probabilities")
-
-  as.numeric(probs[, "Yes"])
-}
-
-# Store results and predictions
-cv_results <- list()
-oof_predictions <- list()
-
-# Evaluate candidate configurations
-for (i in seq_len(nrow(grid))) {
-
-  config <- grid[i, ]
-
-  fit_fun <- function(df) {
-
-    args <- list(
-      formula = f_svm,
-      data = df,
-      kernel = as.character(config$kernel),
-      cost = config$cost,
-      scale = TRUE,
-      probability = TRUE
-    )
-
-    if (config$kernel == "radial") {
-      args$gamma <- config$gamma
-    }
-
-    do.call(e1071::svm, args)
-  }
-
-  # Five-fold cross-validation
-  oof <- cv_predict(
-    train = data.train,
-    fit_fun = fit_fun,
-    predict_fun = predict_svm
-  )
-
-  # Select Youden threshold
-  thr <- youden_threshold(
-    y = data.train$hypertension,
-    p = oof
-  )
-
-  # Calculate classification metrics
-  metrics <- class_metrics(
-    y = data.train$hypertension,
-    p = oof,
-    threshold = thr
-  )
-
-  cv_results[[i]] <- cbind(config, metrics)
-  oof_predictions[[i]] <- oof
-}
-
-# Combine and save results
-cv_table <- do.call(rbind, cv_results)
-
-rownames(cv_table) <- NULL
-
-write.csv(
-  cv_table,
-  "results/cv_svm.csv",
-  row.names = FALSE
 )
 ```
 
-The procedure evaluated 12 SVM configurations across five validation folds, resulting in 60 model fits.The evaluation included ROC-AUC, log loss, Brier score,
-accuracy, sensitivity, and specificity.
----
+The refined RBF configuration achieved the lowest observed log loss of `r svm_fmt(svm_best$log_loss)` and a ROC-AUC of `r svm_fmt(svm_best$auc)`.
 
-### 6. Initial Model Selection and Results
+Compared with the best linear SVM, the RBF kernel reduced log loss by `r svm_fmt(svm_linear$log_loss - svm_best$log_loss)` and increased ROC-AUC by `r svm_fmt(svm_best$auc - svm_linear$auc)`. This demonstrates that nonlinear relationships provide a modest predictive benefit within the SVM family.
 
-The best configuration was identified by selecting the model with the lowest cross-validation log loss.
+The refined search selected a lower cost of `r svm_best$cost`, rather than a higher cost beyond the initial search range. This corresponds to stronger regularisation. Nevertheless, the reduction in log loss compared with the initial best configuration was only `r svm_fmt(svm_initial$log_loss - svm_best$log_loss)`, suggesting that further tuning provides limited additional predictive value.
 
-```{r}
-#| label: svm-initial-selection
+A ROC-AUC of `r svm_fmt(svm_best$auc, 3)` means that, when randomly selecting one participant with a self-reported diagnosis and another without, the SVM ranks the participant with a diagnosis higher in approximately `r round(100 * svm_best$auc)`% of comparisons, counting tied scores as half a correct ranking. This indicates useful discrimination, although the model cannot perfectly distinguish the two groups.
 
-library(knitr)
+### Variability across validation folds
 
-# Load saved cross-validation results
-cv_table <- read.csv("results/cv_svm.csv")
+Across the five validation folds, ROC-AUC ranged from `r svm_fmt(min(svm_folds$auc))` to `r svm_fmt(max(svm_folds$auc))`, with a standard deviation of `r svm_fmt(sd(svm_folds$auc))`. Log loss ranged from `r svm_fmt(min(svm_folds$log_loss))` to `r svm_fmt(max(svm_folds$log_loss))`, with a standard deviation of `r svm_fmt(sd(svm_folds$log_loss))`.
 
-# Select configuration with lowest log loss
-best_idx <- which.min(cv_table$log_loss)
+These results indicate relatively consistent predictive performance across the predefined validation folds. However, the improvement obtained through the refined search is small relative to the observed fold variability. The fold spread is descriptive and does not establish whether differences between configurations are statistically meaningful.
 
-best_config <- cv_table[
-  best_idx, , drop = FALSE
-]
+The selected RBF configuration, with \(C\) = `r svm_best$cost` and \(\gamma\) = `r svm_fmt(svm_best$gamma, 3)`, was fitted on the complete training dataset. The final model, selected classification threshold of `r svm_fmt(svm_threshold, 3)` and corresponding OOF probabilities were saved by `R/10_SVM.R` for the final model comparison.
 
-# Display selected model
-knitr::kable(
-  best_config,
-  digits = 4,
-  caption = "Best initial SVM configuration"
-)
+## Model interpretation
+
+Unlike logistic regression, the RBF SVM does not provide directly interpretable regression coefficients for individual predictors. Conditional effect curves were therefore used to investigate how the predicted probability of a self-reported diagnosis changes with age, BMI and sex, holding the remaining predictors at their training medians or most frequent categories.
+
+```{r svm-age-effect, echo=FALSE, out.width="80%", fig.cap="Predicted probability of a self-reported hypertension diagnosis by age and sex, with the remaining predictors held at a typical adult profile."}
+show_fig("fig_svm_age_sex.png")
 ```
 
-#### Initial Results
+For a typical male participant, the predicted probability increases from `r svm_pct(svm_male_30, 0)` at age 30 to `r svm_pct(svm_male_70, 0)` at age 70. For a female participant with otherwise identical characteristics, the probability increases from `r svm_pct(svm_female_30, 0)` to `r svm_pct(svm_female_70, 0)`.
 
-The initial grid search selected the following hyperparameter combination:
+The increase is nonlinear for both sexes. Men have slightly higher predicted probabilities at younger ages, whereas women have higher probabilities at older ages. This suggests that the SVM captures an age-dependent sex pattern without explicitly specifying an interaction term. The general pattern agrees with the extended GLM, although the exact shapes differ.
 
-- Kernel: Radial Basis Function (RBF)
-- Cost: \(C = 10\)
-- Gamma: \(\gamma = 0.01\)
-- Youden threshold: 0.37
+BMI also shows a positive relationship with the predicted probability of a self-reported diagnosis. Increasing BMI from 25 to 40 kg/m² while holding the remaining characteristics constant increases the predicted probability from `r svm_pct(svm_male_bmi25, 0)` to `r svm_pct(svm_male_bmi40, 0)` for men and from `r svm_pct(svm_female_bmi25, 0)` to `r svm_pct(svm_female_bmi40, 0)` for women.
 
-The corresponding cross-validation performance was:
+The BMI relationship is approximately linear, with some flattening at higher values and relatively small differences between sexes. These findings suggest that the flexible SVM reproduces the broad age and BMI patterns identified by the regression models rather than revealing fundamentally different relationships.
 
+For the screening planner, these patterns help explain why older adults and adults with higher BMI may receive higher model scores. Nevertheless, the curves represent predictive associations for a specified participant profile. They do not establish causal relationships or rank the relative importance of predictors.
 
-| Metric | Result |
-|---|---:|
-| ROC-AUC | 0.7976 |
-| Log loss | 0.5269 |
-| Brier score | 0.1755 |
-| Accuracy | 73.44% |
-| Sensitivity | 69.92% |
-| Specificity | 75.58% |
+The final SVM used `r svm_summary$n_support_vectors` of `r svm_summary$n_train` training observations as support vectors (`r svm_pct(svm_summary$proportion_support_vectors, 1)`). This relatively high proportion is consistent with a challenging classification problem and possible overlap between participants with and without a self-reported diagnosis. However, the number of support vectors also depends on the selected kernel and hyperparameters.
 
-#### Interpretation
 
-The RBF kernel achieved the lowest log loss among the initially evaluated configurations.This suggests that allowing a nonlinear decision boundary may be beneficial for predicting diagnosed hypertension from the selected demographic, health and lifestyle variables. The selected cost parameter of 10 imposes a relatively strong penalty on margin violations, while the gamma value of 0.01 produces a broader RBF similarity function,generally favoring smoother nonlinear decision boundaries.
+## Implications for public-health screening
 
-The model achieved an ROC-AUC of approximately 0.7977,indicating useful discrimination between participants with and without diagnosed hypertension.At the selected Youden threshold of 0.37, sensitivity was 70.10% and specificity was 75.36%.An important observation was that both selected hyperparameters were located at the boundaries ofthe initial search grid:
+At the selected threshold of `r svm_fmt(svm_threshold, 3)`, the SVM identifies approximately `r round(100 * svm_best$sensitivity)`% of participants reporting a previous hypertension diagnosis, while approximately `r round(100 * (1 - svm_best$specificity))`% of participants without a reported diagnosis receive a score above the threshold.
 
-- \(C = 10\) was the highest cost evaluated.
-- \(\gamma = 0.01\) was the lowest gamma evaluated.
+Apriani and Sofro (2026), using NHANES 2021--2023 and the same self-reported diagnosis outcome, reported an AUC of 0.7921 for logistic regression, comparable to our SVM's cross-validated AUC of `r svm_fmt(svm_best$auc, 3)`. They also identified age and BMI among the most influential predictors, consistent with the patterns observed in our conditional effect curves. Estiko et al. (2025) achieved an AUC of 0.7625 using non-laboratory predictors, although their outcome was based on measured blood pressure.
 
-This motivated a second, more focused hyperparameter search to investigate whether values outside the initial ranges could improve predictive performance.
+These findings motivate three checks: predictor importance, alternative screening thresholds and predictive performance without laboratory measurements.
 
----
+For the screening planner, the potential gains are:
 
-### 7. Refined Hyperparameter Search
+- **More efficient resource allocation:** prioritising individuals with higher predicted probabilities when screening capacity is limited.
+- **Lower screening costs:** reducing dependence on laboratory measurements if comparable predictive performance can be maintained.
+- **Improved case detection:** adjusting screening thresholds to reduce missed cases while maintaining a manageable number of invitations.
 
-#### Motivation
+However, the SVM predicts a previous diagnosis rather than current hypertension. These potential gains must therefore be evaluated against measured blood pressure among participants without a reported diagnosis. If simpler models provide comparable screening utility, their greater interpretability may make them preferable for the customer.
 
-Following the initial model selection, a refined hyperparameter search was conducted. The objective was to investigate whether higher cost values or lower gamma values could improve the SVM's cross-validated predictive performance. The refined search focused on the RBF kernel because it performed best in the initial evaluation.
+**References**
 
-The following cost values were evaluated:
+Apriani, D. N. I., & Sofro, A. (2026).
+Explainable Machine Learning for Hypertension Status Classification Using NHANES: Performance and Cross-Model SHAP Analysis.
+*CAUCHY, 11*(2).
+<https://doi.org/10.18860/cauchy.v11i2.45787>
 
-\[
-C \in \{1,3,10,30,100\}
-\]
+Estiko, R. I., et al. (2025).
+Screening hypertension using non-laboratory risk factors with machine learning: a retrospective cross-sectional study in Indonesia.
+*BMJ Open, 15*, e092364.
+<https://doi.org/10.1136/bmjopen-2024-092364>
 
-The gamma parameter was evaluated at:
 
-\[
-\gamma \in \{0.001,0.003,0.01,0.03\}
-\]
-
-These values extended the original search ranges while retaining the previously selected combination for comparison. The expanded grid contained 20 configurations, each evaluated using the same five-fold cross-validation procedure.
-
-#### R Implementation
-
-```{r}
-#| label: svm-refined-cv-code
-#| eval: false
-
-# Define refined grid
-grid_refined <- expand.grid(
-  kernel = "radial",
-  cost = c(1, 3, 10, 30, 100),
-  gamma = c(0.001, 0.003, 0.01, 0.03)
-)
-
-# Store results
-cv_results_refined <- list()
-oof_predictions_refined <- list()
-
-set.seed(2026)
-
-for (i in seq_len(nrow(grid_refined))) {
-
-  config <- grid_refined[i, ]
-
-  fit_fun <- function(df) {
-
-    e1071::svm(
-      formula = f_svm,
-      data = df,
-      kernel = "radial",
-      cost = config$cost,
-      gamma = config$gamma,
-      scale = TRUE,
-      probability = TRUE
-    )
-  }
-
-  # Five-fold cross-validation
-  oof <- cv_predict(
-    train = data.train,
-    fit_fun = fit_fun,
-    predict_fun = predict_svm
-  )
-
-  # Youden threshold
-  thr <- youden_threshold(
-    y = data.train$hypertension,
-    p = oof
-  )
-
-  # Classification metrics
-  metrics <- class_metrics(
-    y = data.train$hypertension,
-    p = oof,
-    threshold = thr
-  )
-
-  cv_results_refined[[i]] <- cbind(
-    config,
-    metrics
-  )
-
-  oof_predictions_refined[[i]] <- oof
-}
-
-# Combine and rank results
-cv_refined <- do.call(
-  rbind,
-  cv_results_refined
-)
-
-cv_refined <- cv_refined[
-  order(cv_refined$log_loss),
-]
-
-# Save refined results
-write.csv(
-  cv_refined,
-  "results/cv_svm_refined.csv",
-  row.names = FALSE
-)
-```
-
-#### Refined Model Selection
-
-The refined configurations were again ranked according to cross-validation log loss.
-
-```{r}
-#| label: svm-refined-selection
-
-# Load refined results
-cv_refined <- read.csv(
-  "results/cv_svm_refined.csv"
-)
-
-# Rank models by log loss
-cv_refined <- cv_refined[
-  order(cv_refined$log_loss),
-]
-
-# Select best refined model
-best_refined <- cv_refined[
-  1, , drop = FALSE
-]
-
-knitr::kable(
-  head(cv_refined, 10),
-  digits = 4,
-  caption = "Top 10 refined SVM configurations"
-)
-```
-
-#### Initial vs. Refined Results
-
-The refined grid search selected an RBF kernel with \(C = 3\) and \(\gamma = 0.01\). The results of the initial and refined searches are compared below.
-
-```{r}
-#| label: svm-search-comparison
-
-initial_best <- cv_table[
-  which.min(cv_table$log_loss),
-  ,
-  drop = FALSE
-]
-
-refined_best <- cv_refined[
-  which.min(cv_refined$log_loss),
-  ,
-  drop = FALSE
-]
-
-comparison <- rbind(
-  data.frame(
-    search = "Initial",
-    initial_best
-  ),
-  data.frame(
-    search = "Refined",
-    refined_best
-  )
-)
-
-knitr::kable(
-  comparison,
-  digits = 4,
-  caption = "Initial versus refined SVM performance"
-)
-```
-
-The observed performance of the two selected configurations was:
-
-| Metric | Initial SVM | Refined SVM |
-|---|---:|---:|
-| Cost | 10 | 3 |
-| Gamma | 0.01 | 0.01 |
-| ROC-AUC | 0.7977 | 0.7972 |
-| Log loss | 0.5268 | 0.5258 |
-| Brier score | 0.1754 | 0.1754 |
-| Accuracy | 73.37% | 73.40% |
-| Sensitivity | 70.10% | 70.01% |
-| Specificity | 75.36% | 75.47% |
-| Youden threshold | 0.37 | 0.39 |
-
-#### Interpretation of the Refined Search
-
-The refined search did not support the expectation that increasing cost beyond 10 or decreasing gamma below 0.01 would improve the SVM's predictive performance. Instead, the lowest cross-validation log loss was obtained with a lower cost value of 3 and the original gamma value of 0.01. The refined configuration reduced log loss from
-approximately 0.5268 to 0.5258. This represents a marginal improvement of approximately 0.001, or 0.19%. Other performance metrics remained nearly unchanged.
-ROC-AUC decreased slightly, while the Brier score was identical to four decimal places.
-
-The decrease in cost from 10 to 3 corresponds to stronger regularization and greater tolerance for margin violations. Despite this change, predictive performance was
-very similar. This suggests that the SVM may be relatively insensitive to the cost parameter within this range.
-
-However, the small improvement does not establish that the refined model is substantially better. Minor variation in probability estimation and cross-validation results should also be considered.
-
-Based on the predefined criterion of minimizing cross-validation log loss, the refined configuration with \(C = 3\) and \(\gamma = 0.01\) was selected for final model training.
-
-The selected classification threshold was 0.39,determined using Youden's J statistic from the out-of-fold predictions.
-
----
-
-### 8. Final SVM Training and Model Saving
-
-The final SVM was fitted using an RBF kernel with \(C = 3\) and \(\gamma = 0.01\).
-
-Unlike linear and logistic regression, the RBF SVM does not provide regression coefficients that can be directly interpreted as individual effects of predictors on hypertension risk.Instead, the model constructs a nonlinear decision function using support vectors.
-
-Support vectors are training observations that contribute to determining the decision boundary between participants with and without diagnosed hypertension. The model's learned coefficients represent the contributions of these support vectors to the decision function rather than the independent effects of specific predictor variables.
-
-Therefore, the magnitude and direction of individual predictor effects cannot be interpreted directly fromthe fitted RBF SVM coefficients.
-
-The number of support vectors in the final model is reported below.
-
-```{r}
-#| label: svm-final-training
-#| eval: false
-
-set.seed(2026)
-
-# Select final hyperparameters
-best_refined <- cv_refined[1, ]
-
-# Train final SVM
-svm_final <- e1071::svm(
-  formula = f_svm,
-  data = data.train,
-  kernel = as.character(best_refined$kernel),
-  cost = best_refined$cost,
-  gamma = best_refined$gamma,
-  scale = TRUE,
-  probability = TRUE
-)
-
-# Create output directory
-dir.create(
-  "results/models",
-  recursive = TRUE,
-  showWarnings = FALSE
-)
-
-# Save trained SVM
-saveRDS(
-  svm_final,
-  "results/models/svm.rds"
-)
-
-```
-
-The final model was saved as `results/models/svm.rds` for the subsequent comparison with the other classification models.
-
-```{r}
-#| label: svm-support-vectors
-#| echo: false
-
-svm_final <- readRDS("results/models/svm.rds")
-
-cat("Number of support vectors:", nrow(svm_final$SV))
-```
-
-The number of support vectors describes how many training observations contribute to the SVM decision function. It does not directly indicate predictive performance.The selected SVM achieved a cross-validated ROC-AUC of 0.7972 and log loss of 0.5258. Its performance on the independent test dataset will be assessed in the final model comparison.
----
 
 # Neural network (NN)
 
