@@ -1,0 +1,2 @@
+"kernel","cost","gamma","auc","log_loss","brier","accuracy","sensitivity","specificity","threshold","search","config_id"
+"radial",3,0.01,0.797196875344624,0.525800668197893,0.175377329408031,0.734391169368748,0.701002734731085,0.754716981132076,0.39,"Radial refinement","radial:3:0.01"

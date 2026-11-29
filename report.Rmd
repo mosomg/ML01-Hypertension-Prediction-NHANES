@@ -477,34 +477,36 @@ The parametric terms agree with the binomial GLM. Diabetes has the largest effec
 
 
 
+
 # Support vector machine (SVM)
 
 *Esteban Pena took the lead on this method.*
 
 ```{r svm-load-results, include=FALSE}
 svm_cv <- read.csv("results/cv_svm.csv")
+svm_ext <- read.csv("results/cv_svm_linear_extended.csv")
 svm_refined <- read.csv("results/cv_svm_refined.csv")
+svm_all <- read.csv("results/cv_svm_all.csv")
+svm_kernels <- read.csv("results/cv_svm_kernel_comparison.csv")
+svm_best <- read.csv("results/cv_svm_selected.csv")
 svm_folds <- read.csv("results/cv_svm_folds.csv")
 svm_summary <- read.csv("results/svm_summary.csv")
 svm_threshold <- readRDS("results/models/svm_threshold.rds")
 
+svm_cm <- read.csv("results/svm_confusion_oof.csv")
+svm_operating <- read.csv("results/svm_threshold_comparison.csv")
+svm_screen <- read.csv("results/svm_screening_yield.csv")
+
 svm_age <- read.csv("results/effects_svm_age_sex.csv")
 svm_bmi <- read.csv("results/effects_svm_bmi_sex.csv")
 
-# Best linear configuration
-svm_linear <- subset(svm_cv, kernel == "linear")
-svm_linear <- svm_linear[
-  which.min(svm_linear$log_loss), , drop = FALSE
-]
+# Best configurations
+svm_linear <- subset(svm_kernels, kernel == "linear")
+svm_initial <- svm_cv[which.min(svm_cv$log_loss), , drop = FALSE]
 
-# Best initial configuration
-svm_initial <- svm_cv[
-  which.min(svm_cv$log_loss), , drop = FALSE
-]
-
-# Selected refined configuration
-svm_best <- svm_refined[
-  which.min(svm_refined$log_loss), , drop = FALSE
+svm_linear_initial <- subset(svm_cv, kernel == "linear")
+svm_linear_initial <- svm_linear_initial[
+  which.min(svm_linear_initial$log_loss), , drop = FALSE
 ]
 
 # Formatting functions
@@ -512,49 +514,64 @@ svm_fmt <- function(x, digits = 4) {
   formatC(x, format = "f", digits = digits)
 }
 
-svm_pct <- function(x, digits = 2) {
+svm_pct <- function(x, digits = 1) {
   paste0(svm_fmt(100 * x, digits), "%")
 }
 
-# Extract probabilities from saved effect curves
+# Conditional predicted probabilities
 svm_prob_at <- function(df, variable, value, group) {
   d <- df[df$sex == group, ]
-
-  approx(
-    x = d[[variable]],
-    y = d$probability,
-    xout = value
-  )$y
+  approx(d[[variable]], d$probability, xout = value)$y
 }
 
-# Predicted probabilities at selected ages
-svm_male_30 <- svm_prob_at(svm_age, "age", 30, "Male")
-svm_male_70 <- svm_prob_at(svm_age, "age", 70, "Male")
-svm_female_30 <- svm_prob_at(svm_age, "age", 30, "Female")
-svm_female_70 <- svm_prob_at(svm_age, "age", 70, "Female")
+svm_bmi_low <- max(25, ceiling(min(svm_bmi$bmi)))
+svm_bmi_high <- min(40, floor(max(svm_bmi$bmi)))
 
-# Predicted probabilities at selected BMI values
-svm_male_bmi25 <- svm_prob_at(svm_bmi, "bmi", 25, "Male")
-svm_male_bmi40 <- svm_prob_at(svm_bmi, "bmi", 40, "Male")
-svm_female_bmi25 <- svm_prob_at(svm_bmi, "bmi", 25, "Female")
-svm_female_bmi40 <- svm_prob_at(svm_bmi, "bmi", 40, "Female")
+# Alternative classification thresholds
+svm_fixed <- subset(svm_operating, strategy == "Fixed 0.50")
+svm_s80 <- subset(svm_operating, strategy == "Sensitivity >= 80%")
+svm_s90 <- subset(svm_operating, strategy == "Sensitivity >= 90%")
+
+# Screening scenarios
+svm_s140 <- subset(svm_screen, sbp_cutoff == 140)
+svm_s20 <- subset(svm_s140, abs(budget - 0.20) < 1e-8)
+
+svm_s130 <- subset(
+  svm_screen,
+  sbp_cutoff == 130 & abs(budget - 0.20) < 1e-8
+)
+
+# Comparison with selected GLM and GAM
+svm_glm_cv <- read.csv("results/cv_glm_models.csv")
+svm_gam_cv <- read.csv("results/cv_gam.csv")
+
+svm_glm <- subset(svm_glm_cv, model == "ext_age_sex")
+svm_gam_selected <- readRDS("results/models/gam.rds")$selected
+svm_gam <- subset(svm_gam_cv, model == svm_gam_selected)
+
+# Consistency checks
+stopifnot(
+  nrow(svm_best) == 1,
+  nrow(svm_s20) == 1,
+  nrow(svm_glm) == 1,
+  nrow(svm_gam) == 1,
+  isTRUE(all.equal(svm_best$threshold, svm_threshold))
+)
 ```
 
 ## Model specification and tuning
 
-The support vector machine (SVM) was used to predict self-reported diagnosis (ever told by a doctor that they have hypertension). The objective was to investigate whether a flexible nonlinear classification model provides additional predictive value that could support the prioritisation of blood pressure screening invitations.
+The support vector machine (SVM) predicts self-reported diagnosis (ever told by a doctor that they have hypertension). The objective is to investigate whether nonlinear classification provides additional predictive value for prioritising blood pressure screening invitations.
 
-The SVM uses the same 12 predictors, training dataset and five predefined cross-validation folds as the other classification models. Models were fitted using `e1071::svm()`, with numerical predictors standardised within each training fold to prevent information leakage from validation observations. Probability estimation was enabled to allow evaluation using log loss and the Brier score.
+The SVM uses the same 12 predictors, training dataset and five predefined cross-validation folds as the other classification models. Models were fitted using `e1071::svm()`, with numerical predictors standardised within each training fold to prevent information leakage from validation observations. Probability estimation was enabled to evaluate log loss and the Brier score.
 
-Linear and radial basis function (RBF) kernels were compared. The linear kernel provides a simpler decision boundary, whereas the RBF kernel can capture nonlinear relationships and interactions without explicitly specifying them. The cost parameter \(C\) controls the penalty for margin violations, while \(\gamma\) controls the locality of the RBF kernel. Smaller values of \(C\) imply stronger regularisation, whereas smaller values of \(\gamma\) generally produce smoother decision boundaries.
+Soft-margin classification balances regularisation against margin violations through the hinge-loss objective. Smaller cost values ($C$) imply stronger regularisation. The linear kernel provides a simpler decision boundary, whereas the radial basis function (RBF) kernel captures nonlinear relationships and interactions. Its parameter $\gamma$ controls the locality of the kernel, with smaller values generally producing smoother decision boundaries.
 
-The initial search evaluated \(C\) values of 0.1, 1 and 10 for both kernels and \(\gamma\) values of 0.01, 0.1 and 1 for the RBF kernel. Logarithmic spacing was chosen to explore different orders of magnitude before conducting a more focused search.
+The initial search evaluated $C$ values of 0.1, 1 and 10 for both kernels and $\gamma$ values of 0.01, 0.1 and 1 for the RBF kernel. Boundary optima motivated extending the linear search with costs of 0.001, 0.01, 0.03, 0.05 and 0.3, and refining the RBF search with costs of 1, 3, 10, 30 and 100 and gamma values of 0.001, 0.003, 0.01 and 0.03.
 
-The initial search selected an RBF configuration with \(C\) = `r svm_initial$cost` and \(\gamma\) = `r svm_fmt(svm_initial$gamma, 3)`. Both parameters were located at the boundaries of the initial grid, motivating an investigation of higher cost values and lower gamma values. The refined search therefore evaluated \(C\) values of 1, 3, 10, 30 and 100 and \(\gamma\) values of 0.001, 0.003, 0.01 and 0.03.
+After excluding duplicate configurations, `r nrow(svm_all)` distinct combinations were evaluated: `r nrow(svm_cv)` initial, `r nrow(svm_ext)` additional linear and `r nrow(svm_refined)` additional radial configurations. The random seed was reset to 2026 for each candidate.
 
-In total, `r nrow(svm_cv)` initial and `r nrow(svm_refined)` refined configurations were evaluated using five-fold cross-validation. A fixed random seed was set before each search to improve reproducibility.
-
-Model selection was based on log loss calculated from out-of-fold (OOF) predicted probabilities. Classification thresholds were determined using Youden's J statistic, which balances sensitivity and specificity. The independent test dataset was not used for model selection or threshold optimisation.
+Model selection minimised log loss calculated from pooled out-of-fold (OOF) predicted probabilities across both kernels. The original project's Youden's J procedure was retained for classification threshold selection. The independent test dataset was not used for tuning or threshold optimisation.
 
 ## Cross-validation results
 
@@ -576,16 +593,9 @@ svm_column <- function(x) {
 
 svm_table <- data.frame(
   Metric = c(
-    "Kernel",
-    "Cost",
-    "Gamma",
-    "ROC-AUC",
-    "Log loss",
-    "Brier score",
-    "Accuracy",
-    "Sensitivity",
-    "Specificity",
-    "Youden threshold"
+    "Kernel", "Cost", "Gamma", "ROC-AUC",
+    "Log loss", "Brier score", "Accuracy",
+    "Sensitivity", "Specificity", "Youden threshold"
   ),
   `Best linear` = svm_column(svm_linear),
   `Initial best` = svm_column(svm_initial),
@@ -597,65 +607,108 @@ kt(
   svm_table,
   row.names = FALSE,
   align = c("l", "r", "r", "r"),
-  caption = paste(
-    "Cross-validated performance of the best linear,",
-    "initial and refined SVM configurations."
-  )
+  caption = "Cross-validated performance of the best linear, initial and selected SVM configurations."
 )
 ```
 
-The refined RBF configuration achieved the lowest observed log loss of `r svm_fmt(svm_best$log_loss)` and a ROC-AUC of `r svm_fmt(svm_best$auc)`.
+The extended linear search identified an optimal cost of `r svm_linear$cost`, compared with `r svm_linear_initial$cost` in the initial search, indicating a modest benefit from stronger regularisation.
 
-Compared with the best linear SVM, the RBF kernel reduced log loss by `r svm_fmt(svm_linear$log_loss - svm_best$log_loss)` and increased ROC-AUC by `r svm_fmt(svm_best$auc - svm_linear$auc)`. This demonstrates that nonlinear relationships provide a modest predictive benefit within the SVM family.
+The selected RBF configuration achieved the lowest log loss of `r svm_fmt(svm_best$log_loss)` with $C$ = `r svm_best$cost` and $\gamma$ = `r svm_fmt(svm_best$gamma, 3)`. Compared with the best linear model, it reduced log loss by `r svm_fmt(svm_linear$log_loss - svm_best$log_loss)` and increased ROC-AUC by `r svm_fmt(svm_best$auc - svm_linear$auc)`. Nonlinearity therefore provides a modest predictive benefit within the evaluated SVM family.
 
-The refined search selected a lower cost of `r svm_best$cost`, rather than a higher cost beyond the initial search range. This corresponds to stronger regularisation. Nevertheless, the reduction in log loss compared with the initial best configuration was only `r svm_fmt(svm_initial$log_loss - svm_best$log_loss)`, suggesting that further tuning provides limited additional predictive value.
+```{r svm-tuning-figure, echo=FALSE, out.width="75%", fig.cap="Radial SVM hyperparameter tuning based on OOF log loss. The outlined cell identifies the best radial configuration."}
+show_fig("fig_svm_radial_tuning.png")
+```
 
-A ROC-AUC of `r svm_fmt(svm_best$auc, 3)` means that, when randomly selecting one participant with a self-reported diagnosis and another without, the SVM ranks the participant with a diagnosis higher in approximately `r round(100 * svm_best$auc)`% of comparisons, counting tied scores as half a correct ranking. This indicates useful discrimination, although the model cannot perfectly distinguish the two groups.
+The refined search reduced log loss by only `r svm_fmt(svm_initial$log_loss - svm_best$log_loss)` relative to the initial optimum, suggesting limited additional gains from further tuning.
+
+A ROC-AUC of `r svm_fmt(svm_best$auc, 3)` indicates that the model ranks a randomly selected participant with a reported diagnosis above one without in approximately `r round(100 * svm_best$auc)`% of comparisons, counting tied scores as half a correct ranking.
 
 ### Variability across validation folds
 
-Across the five validation folds, ROC-AUC ranged from `r svm_fmt(min(svm_folds$auc))` to `r svm_fmt(max(svm_folds$auc))`, with a standard deviation of `r svm_fmt(sd(svm_folds$auc))`. Log loss ranged from `r svm_fmt(min(svm_folds$log_loss))` to `r svm_fmt(max(svm_folds$log_loss))`, with a standard deviation of `r svm_fmt(sd(svm_folds$log_loss))`.
+Across the five validation folds, ROC-AUC ranged from `r svm_fmt(min(svm_folds$auc))` to `r svm_fmt(max(svm_folds$auc))` (SD = `r svm_fmt(sd(svm_folds$auc))`). The standard deviation of fold-level log loss was `r svm_fmt(sd(svm_folds$log_loss))`.
 
-These results indicate relatively consistent predictive performance across the predefined validation folds. However, the improvement obtained through the refined search is small relative to the observed fold variability. The fold spread is descriptive and does not establish whether differences between configurations are statistically meaningful.
+These results indicate relatively consistent performance across the predefined folds. However, fold variability alone does not establish whether differences between configurations are statistically meaningful.
 
-The selected RBF configuration, with \(C\) = `r svm_best$cost` and \(\gamma\) = `r svm_fmt(svm_best$gamma, 3)`, was fitted on the complete training dataset. The final model, selected classification threshold of `r svm_fmt(svm_threshold, 3)` and corresponding OOF probabilities were saved by `R/10_SVM.R` for the final model comparison.
+The selected configuration was refitted on the complete training dataset. The final model, Youden threshold and corresponding OOF predictions were saved by `R/10_SVM.R` for the final model comparison.
 
 ## Model interpretation
 
-Unlike logistic regression, the RBF SVM does not provide directly interpretable regression coefficients for individual predictors. Conditional effect curves were therefore used to investigate how the predicted probability of a self-reported diagnosis changes with age, BMI and sex, holding the remaining predictors at their training medians or most frequent categories.
+Unlike logistic regression, the RBF SVM does not provide directly interpretable regression coefficients. Conditional prediction curves were therefore used to investigate how predicted diagnosis probabilities vary with age, BMI and sex, holding other predictors at their training medians or most frequent categories.
 
-```{r svm-age-effect, echo=FALSE, out.width="80%", fig.cap="Predicted probability of a self-reported hypertension diagnosis by age and sex, with the remaining predictors held at a typical adult profile."}
+```{r svm-age-effect, echo=FALSE, out.width="80%", fig.cap="Predicted probability of a self-reported hypertension diagnosis by age and sex for a typical adult profile."}
 show_fig("fig_svm_age_sex.png")
 ```
 
-For a typical male participant, the predicted probability increases from `r svm_pct(svm_male_30, 0)` at age 30 to `r svm_pct(svm_male_70, 0)` at age 70. For a female participant with otherwise identical characteristics, the probability increases from `r svm_pct(svm_female_30, 0)` to `r svm_pct(svm_female_70, 0)`.
+For a typical male participant, predicted probability changes from `r svm_pct(svm_prob_at(svm_age, "age", 30, "Male"), 0)` at age 30 to `r svm_pct(svm_prob_at(svm_age, "age", 70, "Male"), 0)` at age 70. For a female participant, the corresponding probabilities are `r svm_pct(svm_prob_at(svm_age, "age", 30, "Female"), 0)` and `r svm_pct(svm_prob_at(svm_age, "age", 70, "Female"), 0)`.
 
-The increase is nonlinear for both sexes. Men have slightly higher predicted probabilities at younger ages, whereas women have higher probabilities at older ages. This suggests that the SVM captures an age-dependent sex pattern without explicitly specifying an interaction term. The general pattern agrees with the extended GLM, although the exact shapes differ.
+The SVM can capture nonlinear age relationships and age-dependent sex patterns without explicitly specifying interaction terms. These profiles complement the age-by-sex relationships investigated in the GLM and GAM.
 
-BMI also shows a positive relationship with the predicted probability of a self-reported diagnosis. Increasing BMI from 25 to 40 kg/m² while holding the remaining characteristics constant increases the predicted probability from `r svm_pct(svm_male_bmi25, 0)` to `r svm_pct(svm_male_bmi40, 0)` for men and from `r svm_pct(svm_female_bmi25, 0)` to `r svm_pct(svm_female_bmi40, 0)` for women.
+Changing BMI from `r svm_bmi_low` to `r svm_bmi_high` kg/m$^2$ changes predicted probability from `r svm_pct(svm_prob_at(svm_bmi, "bmi", svm_bmi_low, "Male"), 0)` to `r svm_pct(svm_prob_at(svm_bmi, "bmi", svm_bmi_high, "Male"), 0)` for men and from `r svm_pct(svm_prob_at(svm_bmi, "bmi", svm_bmi_low, "Female"), 0)` to `r svm_pct(svm_prob_at(svm_bmi, "bmi", svm_bmi_high, "Female"), 0)` for women.
 
-The BMI relationship is approximately linear, with some flattening at higher values and relatively small differences between sexes. These findings suggest that the flexible SVM reproduces the broad age and BMI patterns identified by the regression models rather than revealing fundamentally different relationships.
+For the screening planner, these profiles help explain how participant characteristics influence predicted probabilities. However, they describe conditional predictive associations rather than causal effects or global predictor importance.
 
-For the screening planner, these patterns help explain why older adults and adults with higher BMI may receive higher model scores. Nevertheless, the curves represent predictive associations for a specified participant profile. They do not establish causal relationships or rank the relative importance of predictors.
-
-The final SVM used `r svm_summary$n_support_vectors` of `r svm_summary$n_train` training observations as support vectors (`r svm_pct(svm_summary$proportion_support_vectors, 1)`). This relatively high proportion is consistent with a challenging classification problem and possible overlap between participants with and without a self-reported diagnosis. However, the number of support vectors also depends on the selected kernel and hyperparameters.
-
+The final model retains `r svm_summary$n_support_vectors` of `r svm_summary$n_train` training observations as support vectors (`r svm_pct(svm_summary$proportion_support_vectors)`). This relatively large proportion may reflect class overlap and the selected hyperparameters. Since RBF prediction requires kernel evaluations against support vectors, it also increases computational requirements compared with simpler regression-based classifiers.
 
 ## Implications for public-health screening
 
-At the selected threshold of `r svm_fmt(svm_threshold, 3)`, the SVM identifies approximately `r round(100 * svm_best$sensitivity)`% of participants reporting a previous hypertension diagnosis, while approximately `r round(100 * (1 - svm_best$specificity))`% of participants without a reported diagnosis receive a score above the threshold.
+### Classification thresholds
 
-Apriani and Sofro (2026), using NHANES 2021--2023 and the same self-reported diagnosis outcome, reported an AUC of 0.7921 for logistic regression, comparable to our SVM's cross-validated AUC of `r svm_fmt(svm_best$auc, 3)`. They also identified age and BMI among the most influential predictors, consistent with the patterns observed in our conditional effect curves. Estiko et al. (2025) achieved an AUC of 0.7625 using non-laboratory predictors, although their outcome was based on measured blood pressure.
+At the selected Youden threshold of `r svm_fmt(svm_threshold, 3)`, the OOF confusion matrix contains `r svm_cm$tp` true positives, `r svm_cm$tn` true negatives, `r svm_cm$fp` false positives and `r svm_cm$fn` false negatives relative to the reported diagnosis outcome.
 
-These findings motivate three checks: predictor importance, alternative screening thresholds and predictive performance without laboratory measurements.
+Compared with a fixed threshold of 0.50, the Youden threshold increases sensitivity from `r svm_pct(svm_fixed$sensitivity)` to `r svm_pct(svm_cm$sensitivity)`, while specificity decreases from `r svm_pct(svm_fixed$specificity)` to `r svm_pct(svm_cm$specificity)`.
 
-For the screening planner, the potential gains are:
+Targeting at least 80% or 90% sensitivity further reduces specificity to `r svm_pct(svm_s80$specificity)` or `r svm_pct(svm_s90$specificity)`, respectively, while flagging `r svm_pct(svm_s80$flagged_share)` or `r svm_pct(svm_s90$flagged_share)` of the training sample.
 
-- **More efficient resource allocation:** prioritising individuals with higher predicted probabilities when screening capacity is limited.
-- **Lower screening costs:** reducing dependence on laboratory measurements if comparable predictive performance can be maintained.
-- **Improved case detection:** adjusting screening thresholds to reduce missed cases while maintaining a manageable number of invitations.
+These alternatives illustrate the trade-off between identifying participants with a reported diagnosis and limiting false-positive classifications. They do not replace the original Youden-selected threshold.
 
-However, the SVM predicts a previous diagnosis rather than current hypertension. These potential gains must therefore be evaluated against measured blood pressure among participants without a reported diagnosis. If simpler models provide comparable screening utility, their greater interpretability may make them preferable for the customer.
+### Screening utility and customer gains
+
+Building on the exploratory analysis of adults without a reported diagnosis but with elevated measured systolic blood pressure (SBP of at least 140 mmHg), we investigate whether SVM-guided prioritisation could improve screening efficiency.
+
+The `r svm_s20$eligible` participants without a reported diagnosis were ranked by their OOF predicted probabilities. Of these, `r svm_s20$elevated_total` (`r svm_pct(svm_s20$yield_random)`) had measured SBP of at least 140 mmHg.
+
+Measured SBP was not included as a classification predictor. Illustrative invitation budgets of 10%, 20% and 30% were evaluated separately from the Youden classification threshold, using the expected yield from random selection as a benchmark.
+
+```{r svm-screening-table, echo=FALSE, results='asis'}
+svm_screen_table <- data.frame(
+  Budget = svm_pct(svm_s140$budget, 0),
+  Invitations = svm_s140$invitations,
+  `SVM findings` = svm_s140$found_targeted,
+  `Random expected` = svm_fmt(svm_s140$expected_random, 1),
+  `SVM yield` = svm_pct(svm_s140$yield_targeted),
+  Lift = svm_fmt(svm_s140$lift, 2),
+  check.names = FALSE
+)
+
+kt(
+  svm_screen_table,
+  row.names = FALSE,
+  align = rep("r", 6),
+  caption = "Exploratory screening yield for measured SBP of at least 140 mmHg under identical invitation budgets."
+)
+```
+
+With a 20% invitation budget, SVM-guided prioritisation identifies `r svm_s20$found_targeted` participants with elevated SBP, compared with `r svm_fmt(svm_s20$expected_random, 1)` expected under random selection. This corresponds to approximately `r svm_fmt(svm_s20$extra_found, 1)` additional findings, a yield improvement of `r svm_fmt(svm_s20$yield_gain_pp, 1)` percentage points and a screening lift of `r svm_fmt(svm_s20$lift, 2)`.
+
+Inviting only 20% of eligible participants therefore reaches `r svm_pct(svm_s20$share_elevated_found)` of those with elevated SBP in the analysed sample. Screening lift decreases at higher invitation budgets, suggesting that the highest-ranked participants provide the greatest yield per invitation.
+
+A sensitivity analysis using an SBP cut-off of 130 mmHg also favours SVM-guided prioritisation, producing a screening lift of `r svm_fmt(svm_s130$lift, 2)` at the same invitation budget.
+
+## Comparison with previous research
+
+Apriani and Sofro (2026), using NHANES 2021--2023 and the same self-reported diagnosis outcome, reported a test-set ROC-AUC of 0.7921 for logistic regression. This is broadly comparable to our cross-validated SVM AUC of `r svm_fmt(svm_best$auc, 3)`, although the datasets, predictor sets and validation procedures differ. Their study also identified age and anthropometric characteristics among the most influential predictors in the tree-based models.
+
+Wang et al. (2015) reported an AUC of 0.77 for a neural network using questionnaire-based predictors. Their findings highlight the potential of non-invasive screening and motivate investigating whether comparable predictive performance can be maintained without laboratory measurements.
+
+## Final evaluation and customer implications
+
+The radial SVM modestly outperforms the linear SVM but does not improve upon the selected GLM and GAM, which achieve log losses of `r svm_fmt(svm_glm$log_loss)` and `r svm_fmt(svm_gam$log_loss)`, respectively, compared with `r svm_fmt(svm_best$log_loss)` for the SVM. This suggests that additional model complexity provides limited predictive value for the reported diagnosis outcome.
+
+For the customer, the main finding is the potential improvement in screening efficiency. At a 20% invitation budget, SVM-guided prioritisation identifies approximately `r svm_fmt(svm_s20$lift, 2)` times as many participants with elevated SBP as expected under random selection, without increasing the number of invitations.
+
+These findings are exploratory, unweighted and based on training OOF predictions, assuming all invited participants are assessed. Elevated SBP at one survey visit does not establish clinical hypertension.
+
+The final model comparison should therefore evaluate screening yield, calibration, interpretability and information collection requirements on the independent test dataset. If simpler models achieve comparable screening utility, they may represent a more practical and cost-efficient solution for the customer.
 
 **References**
 
@@ -664,11 +717,10 @@ Explainable Machine Learning for Hypertension Status Classification Using NHANES
 *CAUCHY, 11*(2).
 <https://doi.org/10.18860/cauchy.v11i2.45787>
 
-Estiko, R. I., et al. (2025).
-Screening hypertension using non-laboratory risk factors with machine learning: a retrospective cross-sectional study in Indonesia.
-*BMJ Open, 15*, e092364.
-<https://doi.org/10.1136/bmjopen-2024-092364>
-
+Wang, A., et al. (2015).
+Predicting hypertension without measurement: A non-invasive, questionnaire-based approach.
+*Expert Systems with Applications, 42*.
+<https://doi.org/10.1016/j.eswa.2015.06.012>
 
 
 # Neural network (NN)
