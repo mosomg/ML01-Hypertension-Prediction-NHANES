@@ -25,7 +25,7 @@ knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
 library(knitr)
 
 # The report only READS files saved by the scripts; it never fits a model.
-latex_out <- knitr::is_latex_output()
+latex_out   <- knitr::is_latex_output()
 
 # Table helper. HTML and long tables: plain kable (as before).
 # Short tables in the PDF: booktabs, small font, kept in one piece, in place.
@@ -489,10 +489,8 @@ The SVM analysis nas modelling consists of the following steps:
 6. Performing five-fold cross-validation using the existing folds.
 7. Save the final model for later comparison
 
+The final SVM was trained using the complete training dataset with the selected RBF kernel, cost parameter, and gamma value.
 
-The selected SVM configuration will subsequently be fitted
-on the complete training dataset and included in the final
-comparison with the other classification models.
 
 ## 1. Loading the existing model-ready training dataset.
 
@@ -803,14 +801,15 @@ The initial grid search selected the following hyperparameter combination:
 
 The corresponding cross-validation performance was:
 
+
 | Metric | Result |
 |---|---:|
-| ROC-AUC | 0.7977 |
-| Log loss | 0.5268 |
-| Brier score | 0.1754 |
-| Accuracy | 73.37% |
-| Sensitivity | 70.10% |
-| Specificity | 75.36% |
+| ROC-AUC | 0.7976 |
+| Log loss | 0.5269 |
+| Brier score | 0.1755 |
+| Accuracy | 73.44% |
+| Sensitivity | 69.92% |
+| Specificity | 75.58% |
 
 #### Interpretation
 
@@ -1026,7 +1025,15 @@ The selected classification threshold was 0.39,determined using Youden's J stati
 
 ### 8. Final SVM Training and Model Saving
 
-After hyperparameter selection, the final SVM was trained on the complete training dataset using the selected RBF kernel, cost of 3, and gamma of 0.01. Unlike the cross-validation procedure, which repeatedly fitted models on four training folds, the final model was fitted using all available training observations. The model was trained with feature scaling and probability estimation enabled.
+The final SVM was fitted using an RBF kernel with \(C = 3\) and \(\gamma = 0.01\).
+
+Unlike linear and logistic regression, the RBF SVM does not provide regression coefficients that can be directly interpreted as individual effects of predictors on hypertension risk.Instead, the model constructs a nonlinear decision function using support vectors.
+
+Support vectors are training observations that contribute to determining the decision boundary between participants with and without diagnosed hypertension. The model's learned coefficients represent the contributions of these support vectors to the decision function rather than the independent effects of specific predictor variables.
+
+Therefore, the magnitude and direction of individual predictor effects cannot be interpreted directly fromthe fitted RBF SVM coefficients.
+
+The number of support vectors in the final model is reported below.
 
 ```{r}
 #| label: svm-final-training
@@ -1061,16 +1068,20 @@ saveRDS(
   "results/models/svm.rds"
 )
 
-# Save training-selected threshold
-best_threshold_refined <- best_refined$threshold
-
-saveRDS(
-  best_threshold_refined,
-  "results/models/svm_threshold.rds"
-)
 ```
 
-The trained model was saved as `results/models/svm.rds`.
+The final model was saved as `results/models/svm.rds` for the subsequent comparison with the other classification models.
+
+```{r}
+#| label: svm-support-vectors
+#| echo: false
+
+svm_final <- readRDS("results/models/svm.rds")
+
+cat("Number of support vectors:", nrow(svm_final$SV))
+```
+
+The number of support vectors describes how many training observations contribute to the SVM decision function. It does not directly indicate predictive performance.The selected SVM achieved a cross-validated ROC-AUC of 0.7972 and log loss of 0.5258. Its performance on the independent test dataset will be assessed in the final model comparison.
 ---
 
 # Neural network (NN)
@@ -1313,6 +1324,9 @@ The grid contains nine candidate configurations, combining three hidden-layer si
 Neural network training involves random weight initialization. Consequently, different initial weights can produce different fitted models even when the hyperparameters remain unchanged.This variability should be considered when comparing candidate configurations. Repeated model fits with different initializations may be useful to assess the stability of the results.Additionally, the input scaling procedure must be performed separately within each cross-validation training fold to prevent data leakage.
 
 Cross-validated log loss will be used as the primary model-selection criterion, consistent with the GLM, GAM, and SVM analyses.ROC-AUC, Brier score, accuracy, sensitivity, and specificity will be used as complementary evaluation metrics.Following the established project methodology, Youden's J statistic will be used to determine classification thresholds from the out-of-fold predictions.
+
+
+
 
 # Model comparison
 

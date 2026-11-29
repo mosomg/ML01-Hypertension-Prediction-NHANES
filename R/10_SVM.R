@@ -75,6 +75,8 @@ predict_svm <- function(model, newdata) {
 
 # Perform cross-validation for each candidate
 
+set.seed(2026)
+
 cv_results <- list()
 oof_predictions <- list()
 
@@ -307,7 +309,18 @@ svm_final <- e1071::svm(
   probability = TRUE
 )
 
-#save model 
+# --------- INSPECT FINAL SVM --------------------------------------------------------------------
+
+# Number of support vectors
+
+n_support_vectors <- nrow(svm_final$SV)
+cat("Number of support vectors:", n_support_vectors, "\n")
+
+# model summary
+
+print(svm_final)
+
+# save model
 
 dir.create("results/models", recursive = TRUE,
            showWarnings = FALSE)
@@ -317,3 +330,8 @@ saveRDS(
   "results/models/svm.rds"
 )
 
+# Save cross-validation-selected classification threshold
+saveRDS(
+  best_threshold,
+  "results/models/svm_threshold.rds"
+)
