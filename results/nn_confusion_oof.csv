@@ -1,0 +1,2 @@
+"strategy","threshold","tn","fp","fn","tp","accuracy","sensitivity","specificity","flagged","flagged_share"
+"Youden",0.425,1372,430,340,757,0.734391169368748,0.690063810391978,0.761376248612653,1187,0.409451535012073

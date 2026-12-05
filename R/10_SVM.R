@@ -397,3 +397,141 @@ if (selected$kernel == "radial") {
 cat("\nSVM analysis complete. Independent test set not evaluated.\n")
 
 tail(readLines("R/10_SVM.R"), 5)
+
+# ---- HELD-OUT PERMUTATION IMPORTANCE --------------------------------------
+
+source("R/functions.R")
+source("R/00_theme.R")
+library(e1071)
+
+sv_imp_train <- load_model_data()$train
+sv_imp_config <- read.csv("results/cv_svm_selected.csv")
+sv_imp_oof <- read.csv("results/oof_svm.csv")
+sv_imp_folds <- sort(unique(sv_imp_train$fold))
+
+sv_imp_idx <- match(sv_imp_train$SEQN, sv_imp_oof$SEQN)
+
+stopifnot(
+  !anyNA(sv_imp_idx),
+  !anyDuplicated(sv_imp_oof$SEQN),
+  all(sv_imp_train$fold == sv_imp_oof$fold[sv_imp_idx]),
+  all(sv_imp_train$hypertension ==
+        sv_imp_oof$hypertension[sv_imp_idx]),
+  sv_imp_config$kernel == "radial"
+)
+
+sv_imp_y <- sv_imp_train$hypertension
+sv_imp_p <- sv_imp_oof$p[sv_imp_idx]
+
+sv_imp_predict <- function(model, newdata) {
+  p <- attr(
+    predict(model, newdata = newdata, probability = TRUE),
+    "probabilities"
+  )
+  stopifnot("Yes" %in% colnames(p))
+  as.numeric(p[, "Yes"])
+}
+
+# Reproduce selected fold models before any permutations.
+set.seed(2026)
+
+sv_imp_models <- lapply(sv_imp_folds, function(k) {
+  e1071::svm(
+    formula = reformulate(PREDICTORS,
+                          response = "hypertension_f"),
+    data = sv_imp_train[sv_imp_train$fold != k, ],
+    type = "C-classification",
+    kernel = "radial",
+    cost = sv_imp_config$cost,
+    gamma = sv_imp_config$gamma,
+    scale = TRUE,
+    probability = TRUE
+  )
+})
+
+# Verify reproduced predictions against saved OOF results.
+sv_imp_check <- numeric(nrow(sv_imp_train))
+
+for (j in seq_along(sv_imp_folds)) {
+  idx <- sv_imp_train$fold == sv_imp_folds[j]
+
+  sv_imp_check[idx] <- sv_imp_predict(
+    sv_imp_models[[j]],
+    sv_imp_train[idx, ]
+  )
+}
+
+stopifnot(isTRUE(all.equal(
+  sv_imp_check,
+  sv_imp_p,
+  tolerance = 1e-7
+)))
+
+sv_imp_base <- log_loss(sv_imp_y, sv_imp_p)
+
+svm_importance <- do.call(rbind, lapply(PREDICTORS, function(v) {
+
+  delta <- sapply(1:5, function(r) {
+
+    pp <- numeric(length(sv_imp_y))
+
+    for (j in seq_along(sv_imp_folds)) {
+
+      idx <- sv_imp_train$fold == sv_imp_folds[j]
+      val <- sv_imp_train[idx, ]
+
+      set.seed(5026L + 100L*r + j)
+
+      val[[v]] <- sample(val[[v]], replace = FALSE)
+
+      pp[idx] <- sv_imp_predict(
+        sv_imp_models[[j]], val
+      )
+    }
+
+    log_loss(sv_imp_y, pp) - sv_imp_base
+  })
+
+  data.frame(
+    variable = v,
+    importance = mean(delta),
+    sd_importance = sd(delta)
+  )
+}))
+
+svm_importance <- svm_importance[
+  order(-svm_importance$importance), ]
+
+write.csv(
+  svm_importance,
+  "results/svm_permutation_importance.csv",
+  row.names = FALSE
+)
+
+svm_importance_plot <- ggplot(
+  svm_importance,
+  aes(importance, reorder(variable, importance))
+) +
+  geom_col(fill = PAL_MODELS["SVM"]) +
+  geom_errorbar(
+    aes(xmin = importance-sd_importance,
+        xmax = importance+sd_importance),
+    orientation = "y",
+    width = .2
+  ) +
+  geom_vline(xintercept = 0, linetype = 2) +
+  labs(
+    title = "Held-out SVM permutation importance",
+    x = "Increase in OOF log loss",
+    y = NULL,
+    caption = "Whiskers: one SD across five permutations."
+  )
+
+save_fig(
+  svm_importance_plot,
+  "fig_svm_importance.png",
+  width = 7,
+  height = 4.5
+)
+
+print(svm_importance, digits = 5)

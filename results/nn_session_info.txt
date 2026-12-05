@@ -1,0 +1,27 @@
+R version 4.5.1 (2025-06-13 ucrt)
+Platform: x86_64-w64-mingw32/x64
+Running under: Windows 11 x64 (build 26300)
+
+Matrix products: default
+  LAPACK version 3.12.1
+
+locale:
+[1] LC_COLLATE=German_Switzerland.utf8  LC_CTYPE=German_Switzerland.utf8    LC_MONETARY=German_Switzerland.utf8
+[4] LC_NUMERIC=C                        LC_TIME=German_Switzerland.utf8    
+
+time zone: Europe/Zurich
+tzcode source: internal
+
+attached base packages:
+[1] splines   stats     graphics  grDevices utils     datasets  methods   base     
+
+other attached packages:
+[1] e1071_1.7-17  mgcv_1.9-5    nlme_3.1-171  nnet_7.3-20   ggplot2_4.0.4 pROC_1.19.1  
+
+loaded via a namespace (and not attached):
+ [1] vctrs_0.7.3        cli_3.6.5          rlang_1.3.0        generics_0.1.4     textshaping_1.0.4  S7_0.2.2          
+ [7] glue_1.8.0         labeling_0.4.3     ragg_1.5.0         scales_1.4.0       grid_4.5.1         tibble_3.3.0      
+[13] lifecycle_1.0.5    compiler_4.5.1     dplyr_1.2.1        RColorBrewer_1.1-3 Rcpp_1.1.2         pkgconfig_2.0.3   
+[19] lattice_0.22-7     systemfonts_1.3.1  farver_2.1.2       viridisLite_0.4.2  R6_2.6.1           class_7.3-23      
+[25] tidyselect_1.2.1   pillar_1.11.0      magrittr_2.0.3     Matrix_1.7-3       proxy_0.4-29       tools_4.5.1       
+[31] withr_3.0.2        gtable_0.3.6      

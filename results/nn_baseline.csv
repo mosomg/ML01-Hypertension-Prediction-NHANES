@@ -1,0 +1,2 @@
+"size","decay","n_predictors","n_inputs","n_weights","n_restarts","auc","log_loss","brier","accuracy","sensitivity","specificity","threshold","mean_run_log_loss","sd_log_loss","train_log_loss","nonconverged","generalization_gap","eligible"
+3,0.001,12,27,88,3,0.787502896103489,0.53825601190419,0.179829860768319,0.731631597102449,0.705560619872379,0.747502774694784,0.43,0.572215717260795,0.0034121782849295,0.45933355774044,0,0.0789224541637505,TRUE
