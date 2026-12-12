@@ -1320,19 +1320,130 @@ The results justify further evaluation of the NN as a screening prioritisation s
 
 # Model comparison
 
-*To be added after the final comparison script (test set used once).*
+```{r comp-load, include=FALSE}
+# Test results from 12_model_comparison.R (the only script that uses the test rows)
+tc <- read.csv("results/test_classifiers.csv")
+tp <- read.csv("results/test_paired_bootstrap.csv")
+tl <- read.csv("results/test_lm.csv")
+ts <- read.csv("results/test_screening.csv")
+REF  <- "GLM (splines + age by sex)"
+NULL_M <- "Prevalence only"
+COMP_LABELS <- c("Prevalence only"            = "Prevalence only",
+                 "GLM base (all linear)"      = "GLM, all linear",
+                 "GLM (splines + age by sex)" = "GLM, splines + age by sex",
+                 "GAM"                        = "GAM",
+                 "SVM (radial)"               = "SVM, radial",
+                 "NN (27-3-1)"                = "NN, 27-3-1")
+n_test <- nrow(read.csv("results/test_predictions.csv"))
+lab <- function(m) unname(COMP_LABELS[m])
+# Labels for running text
+TXT_LABELS <- c("GLM base (all linear)" = "GLM with linear terms only",
+                "GLM (splines + age by sex)" = "GLM with splines and the age-by-sex interaction",
+                "GAM" = "GAM", "SVM (radial)" = "radial SVM", "NN (27-3-1)" = "neural network")
+txt <- function(m) unname(TXT_LABELS[m])
+pc1 <- function(x) sprintf("%.1f%%", 100 * x)
+f3  <- function(x) sprintf("%.3f", x)
+pc0 <- function(x) sprintf("%.0f%%", 100 * x)
+
+m       <- tc[tc$model != NULL_M, ]
+null_ll <- tc$log_loss[tc$model == NULL_M]
+red     <- 1 - m$log_loss / null_ll                 # log-loss reduction vs prevalence only
+drop    <- m$log_loss - m$oof_log_loss              # test minus cross-validation
+ties_ll <- all(tp$log_loss_low < 0 & tp$log_loss_high > 0)
+best_cv <- m$model[which.min(m$oof_log_loss)]
+best_te <- m$model[which.min(m$log_loss)]
+
+lm_ext  <- tl[tl$model == "LM (splines + age by sex)", ]
+lm_base <- tl[tl$model == "LM base (all linear)", ]
+lm_null <- tl[tl$model == "Training mean", ]
+
+clf <- setdiff(names(COMP_LABELS), NULL_M)
+s20 <- subset(ts, budget == 0.2 & sbp_cutoff == 140)
+s20_clf <- s20$found[s20$model %in% clf]
+lift_clf <- ts$lift[ts$model %in% clf]
+# Scenarios in which inviting the oldest first finds at least as many as the best classifier
+age_wins <- sum(sapply(split(ts, list(ts$budget, ts$sbp_cutoff)), function(d)
+  d$found[d$model == "Age only"] >= max(d$found[d$model %in% clf])))
+stopifnot(nrow(tc) == 6L, nrow(tp) == 4L, nrow(s20) == 7L, length(unique(paste(ts$budget, ts$sbp_cutoff))) == 6L)
+```
+
+All classifiers use the same 12 predictors, training rows and folds, and each was tuned on the training rows only. The `r n_test` test rows were used once, for this chapter. We rank the models by log loss, AUC and Brier score, which judge the predicted probabilities directly. Accuracy, sensitivity and specificity depend on each model's own Youden threshold, so we do not use them for ranking.
+
+```{r comp-table}
+pt <- tp[match(tc$model, tp$model), ]
+diff_txt <- ifelse(tc$model == REF, "reference",
+            ifelse(is.na(pt$log_loss_diff), "-",
+                   sub("-0.000", "0.000", sprintf("%+.3f [%.3f, %.3f]", pt$log_loss_diff, pt$log_loss_low, pt$log_loss_high), fixed = TRUE)))
+kt(data.frame(
+  Model = lab(tc$model),
+  `CV log loss` = ifelse(is.na(tc$oof_log_loss), "-", f3(tc$oof_log_loss)),
+  `Test log loss` = f3(tc$log_loss),
+  `Difference [95% CI]` = diff_txt,
+  `Test AUC [95% CI]` = ifelse(tc$model == NULL_M, "0.500",
+                               sprintf("%.3f [%.3f, %.3f]", tc$auc, tc$auc_low, tc$auc_high)),
+  check.names = FALSE), row.names = FALSE,
+  caption = "Classifiers on the test rows. 'Difference' is the paired difference in test log loss from the GLM with splines (2,000 bootstrap resamples of the test rows); a positive value means worse.")
+```
+
+**No model predicts better than the others.** All five cut the log loss by `r pc0(min(red))` to `r pc0(max(red))` compared with predicting the prevalence for everyone, reach AUCs between `r f3(min(m$auc))` and `r f3(max(m$auc))`, and have Brier scores of `r f3(min(m$brier))` to `r f3(max(m$brier))` (prevalence only: `r f3(tc$brier[tc$model == NULL_M])`). The `r txt(best_te)` has the lowest test log loss, but `r if (ties_ll) "every paired interval includes zero" else "not every paired interval includes zero"`: on these rows, differences of a few thousandths cannot be told apart from chance. The ranking also changed: the `r txt(best_cv)` was best in cross-validation. Every model is `r f3(min(drop))` to `r f3(max(drop))` worse in log loss than in cross-validation, including the base GLM, which was not tuned (`r f3(drop[m$model == "GLM base (all linear)"])`). The drop therefore reflects the test sample more than overfitting. The probabilities are well calibrated on average: the mean prediction is `r pc1(min(m$mean_predicted))` to `r pc1(max(m$mean_predicted))`, against `r pc1(m$observed[1])` observed.
+
+**Measured pressure (LM).** On the test rows, the extended linear model misses systolic pressure by `r sprintf("%.1f", lm_ext$rmse_mmHg)` mmHg (RMSE), against `r sprintf("%.1f", lm_null$rmse_mmHg)` mmHg when predicting the training mean, and it explains `r pc0(lm_ext$r2)` of the variation. The age-by-sex interaction that helped in cross-validation adds almost nothing here (base model: `r sprintf("%.1f", lm_base$rmse_mmHg)` mmHg). The LM helps to understand blood pressure, but it cannot predict one person's value precisely.
+
+**Screening.** Among the `r s20$eligible[1]` undiagnosed test adults, `r s20$elevated_total[1]` measured 140 mmHg or more. Inviting 20% of them (`r s20$invitations[1]` people) in the order of a classifier's score finds `r min(s20_clf)` to `r max(s20_clf)` of these, against `r sprintf("%.1f", s20$expected_random[1])` expected at random. Simply inviting the oldest first finds `r s20$found[s20$model == "Age only"]`. Across the six scenarios (10, 20 or 30% invited; 130 or 140 mmHg), the classifiers reach `r sprintf("%.1f", min(lift_clf))` to `r sprintf("%.1f", max(lift_clf))` times the random yield. The lists differ by only a few people, so none is clearly better: the age rule finds at least as many as the best classifier in `r age_wins` of the 6 scenarios.
+
+**Recommendation.** We recommend the **logistic GLM with splines and the age-by-sex interaction**. It predicts as well as the GAM, SVM and NN, its effects can be explained as odds ratios and curves, and it fits in seconds with the same result every time. The SVM and NN remain useful as a check: two flexible models found no important pattern that the GLM missed. For screening, ranking undiagnosed adults by age gives most of the gain without a BMI measurement or a blood test.
 
 # Conclusions
 
 *To be written when all models are finished.*
 
+
 # Limitations
 
-*To be written.* To include: the diagnosis is self-reported; medication is used only in a sensitivity check of the linear model; family history and sleep apnoea are not recorded; the analysis is unweighted; the complete cases are 65% of the adults and differ in race mix from the excluded ones; the results describe this sample.
+```{r lim-load, include=FALSE}
+# Numbers for this chapter come from the saved data and results (nothing is refitted)
+flow  <- read.csv("data/processed/n_flow.csv")
+n_adults <- flow$n[flow$step == "Adults aged 20 and over"]
+n_final  <- flow$n[grepl("final sample", flow$step)]
+md    <- readRDS("data/processed/model_data.rds")
+md_tr <- md[md$set == "train", ]
+share_unw <- mean(md_tr$hypertension)
+share_w   <- if ("weight" %in% names(md_tr)) weighted.mean(md_tr$hypertension, md_tr$weight) else NA
+race_inc  <- read.csv("results/excluded_vs_included_race.csv", check.names = FALSE)
+white_in  <- race_inc[["NH White"]][race_inc[[1]] == "TRUE"]
+white_out <- race_inc[["NH White"]][race_inc[[1]] == "FALSE"]
+tc_lim <- read.csv("results/test_classifiers.csv")
+tc_lim <- tc_lim[tc_lim$model != "Prevalence only", ]
+auc_halfwidth <- max(tc_lim$auc_high - tc_lim$auc_low) / 2
+ts_lim  <- read.csv("results/test_screening.csv")
+n_elev  <- ts_lim$elevated_total[ts_lim$budget == 0.2 & ts_lim$sbp_cutoff == 140][1]
+r2_test <- read.csv("results/test_lm.csv")
+r2_test <- r2_test$r2[r2_test$model == "LM (splines + age by sex)"]
+n_test_lim <- nrow(read.csv("results/test_predictions.csv"))
+pct <- function(x) sprintf("%.0f%%", 100 * x)
+# First age at which women have the higher predicted probability (SVM and NN profiles)
+cross_age_lim <- function(f) {
+  d <- read.csv(file.path("results", f))
+  w <- merge(d[d$sex == "Female", c("age", "probability")],
+             d[d$sex == "Male", c("age", "probability")], by = "age", suffixes = c("_f", "_m"))
+  w <- w[order(w$age), ]
+  i <- which(w$probability_f > w$probability_m)
+  if (length(i)) w$age[min(i)] else NA
+}
+cross_svm <- cross_age_lim("effects_svm_age_sex.csv")
+cross_nn  <- cross_age_lim("effects_nn_age_sex.csv")
+```
+
+- **Outcome.** The diagnosis is self-reported and depends on having seen a doctor, so the models partly learn who uses health care, for example adults with diabetes. Measured pressure comes from a single visit. Blood-pressure medication is used only in the sensitivity check of the linear model; cholesterol-lowering medication is not recorded, and borderline diabetes is counted as "no", which may blur some effects.
+- **Sample.** The analysis is unweighted`r if (!is.na(share_w)) paste0(" (", pct(share_unw), " diagnosed against ", pct(share_w), " with the survey weights)")` and uses the `r pct(n_final / n_adults)` of adults with complete data, who include more non-Hispanic White adults (`r white_in`% against `r white_out`%). The results describe this US sample from 2017 to 2018, not the population or other countries.
+- **Predictors.** Family history, salt intake and sleep apnoea are not recorded, which limits every model (best test AUC `r sprintf("%.2f", max(tc_lim$auc))`; the linear model explains `r pct(r2_test)` of measured pressure). Cholesterol needs a blood test.
+- **Strength of the evidence.** Cross-sectional data show associations, not causes. With `r n_test_lim` test rows, each AUC is known only to about ±`r sprintf("%.2f", auc_halfwidth)`, so "no difference" means that none could be detected. The SVM and NN profiles have no confidence bands, so details such as the age at which women overtake men (`r cross_svm` in the SVM, `r cross_nn` in the NN) are uncertain.
+- **Screening and fairness.** The screening result is a retrospective simulation with only `r n_elev` undiagnosed adults with high pressure, uses models trained on the diagnosis rather than on measured pressure, and assumes that everyone invited attends. Race and ethnicity change the predictions, and performance by subgroup was not checked.
+
 
 # Use of generative AI
 
-*To be written (one paragraph, required by the brief).*
+
 
 # Who led which model
 
