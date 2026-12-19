@@ -1,8 +1,12 @@
 ---
 title: "Predicting Diagnosed Hypertension from NHANES 2017 to 2018"
-subtitle: "Applied Machine Learning and Predictive Modelling 1, HS26"
-author: "Michele Mogos, Esteban Pena"
+subtitle: "Who to invite first for a free screening. Prepared for the Screening Programme of a US County Department of Public Health"
+author:
+  - "Michele Mogos, Esteban Pena"
+  - "Applied Machine Learning and Predictive Modelling 1, HS26"
 date: "`r format(Sys.Date(), '%d %B %Y')`"
+papersize: a4
+geometry: margin=2cm
 output:
   html_document:
     toc: true
@@ -10,11 +14,12 @@ output:
     number_sections: true
   pdf_document:
     toc: true
-    toc_depth: 2
+    toc_depth: 1
     number_sections: true
     extra_dependencies:
       float: null
       placeins: ["section"]
+      needspace: null
 ---
 
 ```{r setup, include=FALSE}
@@ -46,6 +51,26 @@ show_fig <- function(file, dir = "results/figures/report") {
 }
 fmt_p <- function(p) ifelse(p < 0.001, "<0.001", sprintf("%.3f", p))
 
+# PDF only: figures printed at 65% width or less get their caption on the right
+# (figure left, caption right), which saves the caption lines below the figure.
+# Set side = FALSE in a chunk to keep the caption below.
+orig_plot_hook <- knitr::knit_hooks$get("plot")
+knitr::knit_hooks$set(plot = function(x, options) {
+  w <- suppressWarnings(as.numeric(sub("%", "", if (is.null(options$out.width)) "" else options$out.width)) / 100)
+  side <- latex_out && !is.null(options$fig.cap) && length(w) == 1 && !is.na(w) && w <= 0.65 &&
+    !identical(options$fig.show, "hold") && !isFALSE(options$side)
+  if (!side) return(orig_plot_hook(x, options))
+  cap <- gsub("(?<!\\\\)%", "\\\\%", options$fig.cap, perl = TRUE)
+  pos <- if (is.null(options$fig.pos) || options$fig.pos == "") "!htb" else options$fig.pos
+  paste0("\n\\begin{figure}[", pos, "]\n",
+         "\\begin{minipage}[c]{", w, "\\linewidth}\n",
+         "\\includegraphics[width=\\linewidth]{", x, "}\n",
+         "\\end{minipage}\\hfill\n",
+         "\\begin{minipage}[c]{", round(0.95 - w, 2), "\\linewidth}\n",
+         "\\caption{", cap, "}\n",
+         "\\end{minipage}\n\\end{figure}\n\n")
+})
+
 # Readable names for the candidate models (LM and GLM) and for table columns
 MODEL_LABELS <- c(base             = "Base (all linear)",
                   ext_none         = "Splines only",
@@ -75,36 +100,92 @@ relabel <- function(x, map = COL_LABELS) {
 ```
 
 ```{=latex}
-% PDF only: figures and tables may move, but never past the next subsection.
+% PDF only: figures and tables may move to the next page top, but never past the next section.
+% A section heading never sits alone at the bottom of a page: it needs room for a few lines below it.
+% Let LaTeX put larger figures at the top or bottom of a text page, so pages are not left half empty.
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{3}
+\setcounter{totalnumber}{5}
+\setcounter{LTchunksize}{4}
+\let\OldSection\section
+\renewcommand{\section}{\needspace{10\baselineskip}\OldSection}
 \let\OldSubsection\subsection
-\renewcommand{\subsection}{\FloatBarrier\OldSubsection}
+\renewcommand{\subsection}{\needspace{8\baselineskip}\OldSubsection}
 ```
+
+\newpage
+
+# Executive summary {-}
+
+```{r exec-load, include=FALSE}
+# Numbers for the summary and the introduction. Screening: script 12b_screening_pooled.R
+# (out-of-fold predictions for the training rows pooled with the test predictions).
+# Classifier metrics: script 12_model_comparison.R (test rows).
+sp  <- read.csv("results/screening_pooled.csv")
+sb  <- read.csv("results/screening_pooled_boot.csv")
+tce <- read.csv("results/test_classifiers.csv")
+MODELS_SCR <- c("GLM base (all linear)", "GLM (splines + age by sex)", "GAM",
+                "SVM (radial)", "NN (27-3-1)", "LM (splines + age by sex)",
+                "GLM, questionnaire only", "LM, questionnaire only")
+# Difference to the age rule, with its bootstrap interval, as text
+d_txt <- function(mm) { b <- sb[sb$model == mm, ]
+  sprintf("%+.1f per 100, 95%% interval %+.1f to %+.1f", b$diff, b$diff_low, b$diff_high) }
+p20   <- subset(sp, budget == 0.2 & sbp_cutoff == 140)
+q_glm <- p20[p20$model == "GLM, questionnaire only", ]
+q_lm  <- p20[p20$model == "LM, questionnaire only", ]
+lm_full <- p20[p20$model == "LM (splines + age by sex)", ]
+age20 <- p20[p20$model == "Age only", ]
+mod20 <- p20[p20$model %in% MODELS_SCR, ]
+best20 <- mod20[which.max(mod20$per100), ]
+best_b <- sb[sb$model == best20$model, ]
+und130 <- subset(sp, model == "Age only" & budget == 0.2 & sbp_cutoff == 130)
+glm_auc <- tce$auc[tce$model == "GLM (splines + age by sex)"]
+f1 <- function(x) sprintf("%.1f", x)
+p0 <- function(x) sprintf("%.0f%%", 100 * x)
+stopifnot(nrow(age20) == 1L, nrow(best_b) == 1L, nrow(und130) == 1L)
+```
+
+**The question.** A county health department can invite only part of its adults for a free screening, and many adults with hypertension do not know it. Who should be invited first, so that a limited budget finds as many of them as possible?
+
+**The answer: invite the oldest adults first, unless examination data are on record.** Among the `r format(age20$eligible, big.mark = ",")` adults in our data who had never been told by a doctor that they have hypertension, inviting the oldest 20% reaches `r f1(age20$per100)` people with high measured pressure (140 mmHg or more) per 100 invitations, against `r f1(age20$per100_random)` per 100 when people are invited at random. These invitations find `r p0(age20$coverage)` of all such adults. No model does clearly better: they reach `r f1(min(mod20$per100))` to `r f1(max(mod20$per100))` per 100, all within chance of the age rule. Ranking by age needs only a date of birth, with no examination or blood test. A short questionnaire (diabetes, smoking and similar questions) adds little: the best questionnaire-only model reaches `r f1(max(q_glm$per100, q_lm$per100))` per 100. If BMI and blood values are already on record, a model trained on measured pressure reaches `r f1(lm_full$per100)` per 100 (`r d_txt("LM (splines + age by sex)")`), a gain worth testing in a pilot but not proven by our data.
+
+**What the models add.** At the same age, higher body weight, diabetes and non-Hispanic Black ethnicity go with clearly higher chances of a diagnosis. This helps to target outreach, not the invitation list. Our recommended model, a logistic regression (GLM), ranks an adult with a diagnosis above one without in about `r sprintf("%.0f", 100 * glm_auc)` of 100 pairs, as well as any of the more complex models.
+
+**What to keep in mind.** The models learn from a self-reported diagnosis, which also reflects who sees a doctor. A high reading at one visit is not a diagnosis, so invited adults still need clinical confirmation. The data are a US sample from 2017 to 2018, so a county pilot should come before a full roll-out.
 
 # Introduction
 
-*To be written.* Aim: predict diagnosed hypertension in US adults from demographic, lifestyle and basic laboratory variables, and compare a linear model, a binomial GLM, a GAM, a neural network and an SVM.
+Hypertension is common, causes no symptoms for years and is a leading risk factor for heart attack and stroke. In US national data from 2021 to 2023, only 59.2% of adults with hypertension (130/80 mmHg or more, or on medication) had ever been told so by a doctor (Fryar et al., 2024). In our data, of the adults never told they have hypertension, `r p0(und130$elevated_total / und130$eligible)` measured 130 mmHg or more at the examination. Finding them requires screening, and a public budget covers only part of the population.
+
+**The client and the question.** Our client is the screening programme of a US county department of public health, whose screening planners decide each year whom to invite. Their question is: *"We can only invite part of the adult population for a screening. Who should we invite first?"* We answer it with data from the National Health and Nutrition Examination Survey (NHANES) 2017 to 2018: how to rank adults for invitation, and how much a model gains over simpler rules.
+
+**Note for the reader.** The client is a realistic scenario that gives the analysis a purpose and a reader; the data and all results are real. We apply the five required methods (linear model (LM), binomial generalised linear model (GLM), generalised additive model (GAM), support vector machine (SVM) and neural network (NN)), choose between candidate versions of each by five-fold cross-validation on the training rows, and compare the final models once on a held-out test set. In Section 9 we add, for the client, two simple baselines (inviting the oldest first; a model with only age and sex) and questionnaire-only versions of the GLM and the linear model without BMI and cholesterol. They are not extra methods but the checks a client needs before using any model: does it beat a simple rule, and does it work with the data the client has? All code is in the R scripts and report.Rmd in the submitted zip. Sections 2 to 8 are the technical core; the executive summary and Sections 9 to 11 speak to the client.
+
+**What we predict, and what we do not.** The analysis has two tracks, and we compare models only within each track. The linear model explains *measured systolic blood pressure* (SBP), to show what drives it. The four classifiers predict a *self-reported diagnosis* (ever told by a doctor of having hypertension), and their scores rank adults for invitation. A high score is not a diagnosis.
+
+\newpage
 
 # Data and preparation
 
 ## Source and sample
 
-The data come from the National Health and Nutrition Examination Survey (NHANES) 2017 to 2018, published by the US Centers for Disease Control and Prevention. We use adults aged 20 and over who have a measured blood pressure and complete values for all model variables. This leaves 3,624 of the 5,569 adults (65%).
+NHANES 2017 to 2018 is published by the US Centers for Disease Control and Prevention. We keep adults aged 20 and over with a measured SBP and complete model variables: 3,624 of 5,569 adults (65%).
 
 ```{r fig-flow, fig.cap="Number of people remaining after each selection step.", out.width="60%"}
 show_fig("fig_sample_selection.png")
 ```
 
-The largest losses come from missing blood pressure readings and incomplete variables. Systolic pressure is missing for 17.9% of adults, the income ratio for 14.2%, alcohol use for 12.4%, waist circumference and cholesterol for 11.3% each, and BMI for 7.1%.
+SBP is missing for 17.9% of adults, the income ratio for 14.2%, alcohol use for 12.4%, waist circumference and cholesterol for 11.3% each, and BMI for 7.1%.
 
-```{r fig-missing, fig.cap="Share of adults with a missing value, by variable.", out.width="60%"}
-show_fig("fig_missingness.png")
-```
-
-The 1,945 excluded adults resemble the included ones in age, hypertension share and BMI, but the included group has more non-Hispanic White participants (38.5% against 27.8%). Our analysis ignores the NHANES survey weights, and the weighted hypertension share (32.2%) is lower than the unweighted one (37.8%). The results therefore describe this sample and should not be read as national estimates.
+The 1,945 excluded adults resemble the included ones in age, hypertension share and BMI, but fewer are non-Hispanic White (27.8% against 38.5%). We ignore the NHANES survey weights (hypertension share 32.2% weighted, 37.8% unweighted), so the results describe this sample, not national rates.
 
 ## Variables
 
-The outcome for the classifiers is diagnosed hypertension, taken from the question "Have you ever been told by a doctor that you have hypertension?". The linear model needs a continuous response, so it uses measured systolic blood pressure, the mean of the available oscillometric readings. We have 12 predictors:
+The outcome for the classifiers is diagnosed hypertension, taken from the question "Have you ever been told by a doctor that you have hypertension?". The linear model uses measured SBP, the mean of the available oscillometric readings. There are 12 predictors:
 
 ```{r variables-table}
 vars <- data.frame(
@@ -137,17 +218,17 @@ ok_wo_waist <- !is.na(adults_all$hypertension) & !is.na(adults_all$sbp) &
 n_waist_only <- sum(ok_wo_waist & is.na(adults_all$waist))
 ```
 
-Waist circumference is kept in the data and must be present, but it is not used as a predictor because it is almost the same variable as BMI (see the correlation figure below). Requiring it excludes `r n_waist_only` adults (`r sprintf("%.1f%%", 100 * n_waist_only / sum(ok_wo_waist))`) who have every other model variable; the loss is small, so we kept the rule.
+Waist circumference must be present but is not a predictor, because it nearly duplicates BMI (see the correlation figure). Requiring it excludes `r n_waist_only` adults (`r sprintf("%.1f%%", 100 * n_waist_only / sum(ok_wo_waist))`) with every other variable, a small loss.
 
-A few coding choices follow the NHANES questionnaires. NHANES top-codes age at 80. Adults told they have borderline diabetes are counted as not having diabetes. Alcohol "None" covers adults who never drank and those who had no drink in the past year; "Light" means less than once a week and "Regular" at least once a week. Adults who report no vigorous recreational activity have 0 days. Smoking is "Never" for fewer than 100 cigarettes in a lifetime, "Former" for those who no longer smoke and "Current" for daily or occasional smokers. Sleep is the usual number of hours on workdays; NHANES records under 3 hours as 2 and 14 hours or more as 14.
+Coding follows the NHANES questionnaires. Age is top-coded at 80, and borderline diabetes counts as no diabetes. Alcohol "None" means no drink in the past year, "Light" less than weekly and "Regular" at least weekly. No vigorous recreational activity counts as 0 days. Smoking is "Never" below 100 lifetime cigarettes, "Former" for those who quit and "Current" otherwise. Sleep is usual workday hours, recorded between 2 and 14.
 
 ## Training and test data
 
-We split the 3,624 adults once into 2,899 training rows (80%) and 725 test rows (20%), stratified by the outcome, with seed 2026. Both parts have the same hypertension share (37.8%). The training rows are further divided into five stratified folds for cross-validation. The split and the folds are fixed and shared by all models, and the test rows are used once, in the final comparison.
+We split the 3,624 adults once into 2,899 training rows (80%) and 725 test rows (20%), stratified by the outcome (seed 2026; both 37.8% hypertension). The training rows form five stratified cross-validation folds. Split and folds are shared by all models, and the test rows are used once, in the final comparison.
 
 # Exploratory analysis
 
-All exploratory figures use the training rows only. Each is followed by what we see and what we did because of it.
+All exploratory figures use only the training rows.
 
 ## Two different responses
 
@@ -164,67 +245,53 @@ bmi_all <- lu[lu$sample == "all_training" & lu$term == "bmi", ]
 bmi_un  <- lu[lu$sample == "untreated"    & lu$term == "bmi", ]
 ```
 
-```{r fig-sbp, fig.cap="Measured systolic pressure for adults with and without a diagnosis.", out.width="60%"}
+```{r fig-sbp, fig.cap="Measured SBP for adults with and without a diagnosis.", out.width="60%"}
 show_fig("fig_sbp_by_diagnosis.png")
 ```
 
-Measured pressure and the diagnosis tell different stories. 46% of adults with a diagnosis measure below 130 mmHg, and 11% of adults without a diagnosis measure 140 mmHg or higher. Of the diagnosed adults, `r pct0(share_treated)` take blood-pressure medicine, yet those without medicine measure below 130 mmHg even more often (`r pct0(below_untr)` against `r pct0(below_tr)`). Treatment alone therefore does not explain the overlap: a diagnosis may rest on earlier or borderline readings, and a single visit's measurement varies. Because the two responses measure different things, we fit the linear model to measured pressure and the classifiers to the diagnosis, and we do not treat them as the same question.
+46% of adults with a diagnosis measure below 130 mmHg, and 11% of adults without a diagnosis measure 140 mmHg or higher. Of the diagnosed adults, `r pct0(share_treated)` take antihypertensive medicine, yet those without medicine measure below 130 mmHg even more often (`r pct0(below_untr)` against `r pct0(below_tr)`). Treatment alone therefore does not explain the overlap: a diagnosis may rest on earlier or borderline readings, and a single visit's measurement varies. The two responses measure different things, so the linear model is fitted to SBP and the classifiers to the diagnosis.
 
 ## Age and sex
 
-```{r fig-age-sex, fig.cap="Probability of diagnosed hypertension by age, separately for men and women."}
+```{r fig-age-sex, out.width="65%", fig.cap="Probability of diagnosed hypertension by age, separately for men and women."}
 show_fig("fig_age_by_sex.png")
 ```
 
-Hypertension rises steeply with age. Men are higher until about age 60, and women catch up and end higher, although the bands overlap at the oldest ages. The crossing curves suggest an age-by-sex interaction, which we test in the models instead of assuming it.
+Hypertension rises steeply with age. Men are higher until about age 60, and women catch up and end higher, although the bands overlap at the oldest ages. The crossing curves suggest an age-by-sex interaction, tested in the models.
 
 ## Continuous predictors
 
-```{r fig-dist, fig.cap="Distributions of the continuous predictors for adults with and without hypertension."}
-show_fig("fig_distributions_by_outcome.png")
-```
+Age separates the two groups most clearly (mean 45 years without hypertension, 61 years with it), followed by BMI (28.8 against 31.4). Cholesterol, income and sleep are almost identical in both groups but stay in the models, since a weak variable can matter after adjusting for age.
 
-Age separates the two groups most clearly (mean 45 years without hypertension, 61 years with it), followed by BMI (28.8 against 31.4). Cholesterol, income and sleep are almost identical in both groups. These variables stay in the models, because a variable that looks weak alone can matter once age is taken into account, but we expect small effects.
-
-```{r fig-bmi, fig.cap="Probability of diagnosed hypertension by BMI, separately for three age bands."}
+```{r fig-bmi, out.width="65%", fig.cap="Probability of diagnosed hypertension by BMI, separately for three age bands."}
 show_fig("fig_bmi_by_age_band.png")
 ```
 
-Age sets the level of risk, and within every age band the share rises with BMI and then levels off at high BMI, where few people are and the bands widen. Because the effect of BMI is curved, the linear model and the extended GLM use a smooth (natural spline) for BMI and for age, and the GAM smooths both.
+Age sets the level of risk, and within every age band the share rises with BMI and then levels off. Because the BMI effect is curved, the linear model and extended GLM use natural splines for BMI and age, and the GAM smooths both.
 
-```{r fig-vig, fig.cap="Share with diagnosed hypertension by days of vigorous activity per week."}
-show_fig("fig_vigorous_days.png")
-```
-
-Adults with no vigorous activity have the highest share (43%), against 14% to 29% for adults with one to seven days. These shares are unadjusted, and older adults are less active, so age explains part of the pattern. Since three quarters of the adults report zero days and the variable has only eight values, it enters the models as a single linear term.
+Adults with no vigorous activity have the highest share (43%), against 14% to 29% for adults with one to seven days. Older adults are less active, so age explains part of this unadjusted pattern. Three quarters report zero days and there are only eight values, so the variable enters as one linear term.
 
 ```{r fig-weak, out.width="100%", fig.cap="Probability of diagnosed hypertension against total cholesterol, income-to-poverty ratio and sleep, with binomial smoothers; the rug at the bottom shows where the data are."}
 show_fig("fig_weak_predictors.png")
 ```
 
-Income ratio and sleep carry almost no unadjusted signal: their curves stay at the overall share, and the penalised smoother removes even the faint U shape that sleep shows when it is grouped into bands. Cholesterol is the exception. The share of diagnosed adults is higher at low cholesterol, where few people are, and close to the overall share elsewhere. Low cholesterol among diagnosed adults may reflect cholesterol-lowering medicine, which is common among people treated for high blood pressure; our data do not include it, so this remains a hypothesis. The GAM tests whether any of these shapes survive once age and the other predictors are taken into account. The data do not record sleep apnoea, a major cause of hypertension, so a weak sleep effect is expected.
+Income ratio and sleep carry almost no unadjusted signal. Only cholesterol shows a pattern: a higher share at low cholesterol, where few people are. This may reflect cholesterol-lowering medicine, common among people treated for hypertension but not in our data. The GAM tests whether these shapes survive adjustment. Sleep apnoea, a major cause of hypertension, is not recorded, so a weak sleep effect is expected.
 
 ## Categorical predictors
 
-```{r fig-prev, fig.cap="Share with diagnosed hypertension by group, with 95% confidence intervals.", out.width="65%"}
+```{r fig-prev, fig.cap="Share with diagnosed hypertension by group, with 95% confidence intervals.", out.width="55%"}
 show_fig("fig_prevalence_by_group.png")
 ```
 
-Diabetes shows the largest difference (about 70% against 32%), followed by race and ethnicity (about 48% for non-Hispanic Black adults and 23% for Mexican American adults). Former smokers and non-drinkers also look high, but they are older on average, so these unadjusted shares overstate their effect. The models adjust for age and show whether these differences remain.
+Diabetes shows the largest difference (about 70% against 32%), followed by race and ethnicity (about 48% for non-Hispanic Black adults and 23% for Mexican American adults). Former smokers and non-drinkers also look high, but they are older on average, so these unadjusted shares overstate their effect. An age-by-diabetes interaction was tested but not supported by cross-validation, so the models keep one diabetes effect.
 
-```{r fig-diab, fig.cap="Probability of diagnosed hypertension by age, with and without diabetes."}
-show_fig("fig_age_by_diabetes.png")
-```
+## Measured SBP
 
-The diabetes gap is largest between about 40 and 65 years and narrows at the ends. Cross-validation did not support an age-by-diabetes interaction, so the models keep one diabetes effect.
-
-## Measured systolic pressure
-
-```{r fig-sbp-pred, out.width="100%", fig.cap="Measured systolic pressure against the continuous predictors, with smoothers for men and women, on the log scale used by the linear model."}
+```{r fig-sbp-pred, out.width="100%", fig.cap="Measured SBP against the continuous predictors, with smoothers for men and women, on the log scale used by the linear model."}
 show_fig("fig_sbp_vs_predictors.png")
 ```
 
-The response of the linear model gets its own view. Systolic pressure rises with age for both sexes, but much more steeply for women: they start more than 10 mmHg below men at age 20 and end higher at 80, which anticipates the age-by-sex interaction in the linear model. Against BMI the curves are nearly flat; among women they fall at very high BMI, where few people are and the band is wide. Cholesterol shows a slight rise, and income and sleep are flat. At most values of every predictor men measure higher than women, except at older ages. These unadjusted patterns match the linear model: a strong age effect that differs by sex, a weak BMI effect and a small cholesterol effect.
+SBP rises with age for both sexes, but much more steeply for women: they start more than 10 mmHg below men at age 20 and end higher at 80. Against BMI the curves are nearly flat; among women they fall at very high BMI, where few people are and the band is wide. Cholesterol shows a slight rise, and income and sleep are flat. These unadjusted patterns match the linear model: a strong age effect that differs by sex, a weak BMI effect and a small cholesterol effect.
 
 ## Relationships between the variables
 
@@ -232,7 +299,9 @@ The response of the linear model gets its own view. Systolic pressure rises with
 show_fig("fig_correlations.png")
 ```
 
-Waist circumference and BMI have a Spearman correlation of 0.91. Using both would make the coefficients unstable, so waist is not a predictor. Age has the strongest link to systolic pressure (0.45), while BMI has almost none (0.05), a pattern we meet again in the linear model.
+Waist circumference and BMI correlate at 0.91. Using both would make the coefficients unstable, so waist is not a predictor. Age has the strongest link to SBP (0.45), BMI almost none (0.05).
+
+\needspace{18\baselineskip}
 
 ## Summary of the sample
 
@@ -243,29 +312,25 @@ show_table("results/table1.csv", long = TRUE, caption = "Characteristics of the 
 ## What the exploration decided
 
 - All outliers stay in the data: they are physiologically plausible, and removing them would make the models look better than they are.
-- The linear model uses the logarithm of systolic pressure, because its residuals are closer to normal on that scale.
-- Age and BMI enter the linear model and the extended GLM as natural splines; the GAM smooths age, BMI, cholesterol and sleep.
 - Waist is excluded as a predictor; the age-by-sex, age-by-diabetes and BMI-by-age interactions are tested by cross-validation, not assumed.
 
 # Linear model
 
-*Michele Mogos took the lead on this method.*
-
-The response is the logarithm of measured systolic pressure. On the original scale the residuals are right-skewed (skewness 0.62); on the log scale they are closer to normal (0.18) and their spread depends less on the fitted value.
+The response is log(SBP), because its residuals are then closer to normal (skewness 0.18 against 0.62) and more evenly spread.
 
 ```{r lm-response}
 lm_resp <- read.csv("results/lm_response_comparison.csv")
 lm_resp$r_squared <- NULL   # R-squared is not comparable across the two scales
 lm_resp$response <- ifelse(lm_resp$response == "sbp", "Original scale (sbp)", "Log scale (log sbp)")
 kt(relabel(lm_resp), digits = 3,
-   caption = "Residual comparison of the linear model on the original and log scale (training rows). Closer to 0 is better in both columns.")
+   caption = "Residuals of the linear model on the original and log scale (training rows; closer to 0 is better).")
 ```
 
-```{r lm-qq, fig.cap="QQ plot of the standardized residuals on the original and the log scale."}
+```{r lm-qq, out.width="60%", fig.cap="QQ plot of the standardized residuals on the original and the log scale."}
 show_fig("fig_lm_residual_qq.png")
 ```
 
-```{r lm-fitted, fig.cap="Standardized residuals against fitted values on the original and the log scale."}
+```{r lm-fitted, out.width="60%", fig.cap="Standardized residuals against fitted values on the original and the log scale."}
 show_fig("fig_lm_residual_fitted.png")
 ```
 
@@ -295,16 +360,16 @@ pair_tab <- function(p, sel) {
 }
 ```
 
-We compared six candidates by five-fold cross-validation on the training rows: the base model with all predictors linear, a model with natural splines for age and BMI, the spline model plus one interaction (age by sex, age by diabetes or BMI by age), and the spline model with all three interactions. The rule was to keep the simplest candidate whose cross-validated RMSE on the log scale is within 0.0005 of the best. The model with all three interactions is best by only `r sprintf("%.4f", d_lm)`, so the simpler model with the age-by-sex interaction is kept; age by diabetes and BMI by age add nothing. Our first version of the rule simply took the lowest score; we changed it to prefer the simpler model after that first run, because a difference this small is noise. The test rows were not used for either version.
+We compared six candidates by five-fold cross-validation on the training rows: the base model with all predictors linear, a model with natural splines for age and BMI, the spline model plus one interaction (age by sex, age by diabetes or BMI by age), and the spline model with all three interactions. The rule was to keep the simplest candidate whose cross-validated RMSE on the log scale is within 0.0005 of the best. The model with all three interactions is best by only `r sprintf("%.4f", d_lm)`, so the simpler model with the age-by-sex interaction is kept; age by diabetes and BMI by age add nothing. Our first rule took the lowest score; we switched to the simpler-model rule after that run, since such a small difference is noise, without using the test rows.
 
 ```{r lm-cv}
 lm_tab <- lm_cv
 lm_tab$model <- label_models(lm_tab$model, selected = sel_lm)
 kt(relabel(lm_tab), digits = 4,
-   caption = "Cross-validated performance of the linear models (RMSE and MAE on the log scale; the last column is the RMSE in mmHg).")
+   caption = "Cross-validated linear models: RMSE and MAE on the log scale, last column RMSE in mmHg.")
 ```
 
-Because some folds are harder than others for every model, we also compare each candidate with the selected model fold by fold. The selected model beats the base model in `r pr(lm_pair, "base", "folds_ref_better")` of 5 folds and the spline model without interaction in `r pr(lm_pair, "ext_none", "folds_ref_better")` of 5 folds, and in both cases the rough 95% interval of the difference excludes zero, so the age-by-sex interaction is a real gain. Against the model with all three interactions it wins `r pr(lm_pair, "ext_all_three", "folds_ref_better")` of 5 folds and the interval includes zero: the two are tied, and the simpler one is kept. The differences between models are smaller than the spread of the RMSE between folds (standard deviation about `r sprintf("%.3f", pr(lm_pair, sel_lm, "fold_sd"))`), which is why a fold-by-fold comparison is needed. With only five folds that share training data, these intervals are rough.
+Fold by fold, the selected model beats the base model in `r pr(lm_pair, "base", "folds_ref_better")` of 5 folds and the spline model without interaction in `r pr(lm_pair, "ext_none", "folds_ref_better")` of 5 folds, and in both cases the rough 95% interval of the difference excludes zero, so the age-by-sex interaction is a real gain. Against the model with all three interactions it wins `r pr(lm_pair, "ext_all_three", "folds_ref_better")` of 5 folds and the interval includes zero: the two are tied, and the simpler one is kept. The differences are smaller than the RMSE spread between folds (SD about `r sprintf("%.3f", pr(lm_pair, sel_lm, "fold_sd"))`), hence the paired comparison; with five overlapping folds the intervals are rough.
 
 ```{r lm-paired}
 kt(pair_tab(lm_pair, sel_lm),
@@ -329,25 +394,25 @@ cross_age <- function(mod) {                      # first age where women are hi
 }
 ```
 
-The extended model explains 28% of the variation in log pressure, against 25% for the base model, and its error falls from 16.7 to 16.3 mmHg. Its spline terms have no single coefficient, so we show its age effect as a curve for men and women.
+The extended model explains 28% of the variation in log pressure, against 25% for the base model, and its error falls from 16.7 to 16.3 mmHg. Its splines have no single coefficient, so we show the age effect as curves by sex.
 
-```{r lm-age-sex, fig.pos="H", fig.cap="Systolic pressure predicted by the selected linear model across age, for men and women, with the other predictors held at a typical adult (training median for numeric predictors, most common level for categorical ones)."}
+```{r lm-age-sex, fig.pos="!htb", out.width="60%", fig.cap="SBP predicted by the selected linear model across age, by sex, for a typical adult (training median or most common level of the other predictors)."}
 show_fig("fig_lm_age_sex.png")
 ```
 
-For a typical adult, the model predicts a systolic pressure of `r mm(gv("sbp_30", "Male"))` mmHg for a man aged 30 and `r mm(gv("sbp_70", "Male"))` mmHg at 70, about `r d1(gv("sbp_per_decade", "Male"))` mmHg more per decade. For women the rise is steeper, from `r mm(gv("sbp_30", "Female"))` to `r mm(gv("sbp_70", "Female"))` mmHg, about `r d1(gv("sbp_per_decade", "Female"))` mmHg per decade. Women start about `r mm(gv("sbp_30", "Male") - gv("sbp_30", "Female"))` mmHg lower and `r if (gv("sbp_70", "Female") > gv("sbp_70", "Male")) paste0("overtake men from about age ", cross_age("LM")) else "stay lower at all ages"`. This is the age-by-sex interaction that cross-validation selected, and the narrow bands show that its shape is well estimated. For the other predictors we read the coefficients of the base model, where each predictor has a single coefficient.
+For a typical adult, the model predicts an SBP of `r mm(gv("sbp_30", "Male"))` mmHg for a man aged 30 and `r mm(gv("sbp_70", "Male"))` mmHg at 70, about `r d1(gv("sbp_per_decade", "Male"))` mmHg more per decade. For women the rise is steeper, from `r mm(gv("sbp_30", "Female"))` to `r mm(gv("sbp_70", "Female"))` mmHg, about `r d1(gv("sbp_per_decade", "Female"))` mmHg per decade. Women start about `r mm(gv("sbp_30", "Male") - gv("sbp_30", "Female"))` mmHg lower and `r if (gv("sbp_70", "Female") > gv("sbp_70", "Male")) paste0("overtake men from about age ", cross_age("LM")) else "stay lower at all ages"`. The narrow bands show that this selected age-by-sex interaction is well estimated. For the other predictors we read the base model, where each has a single coefficient.
 
 ```{r lm-coef}
 lm_coef <- read.csv("results/coef_lm_base.csv")
 lm_coef$p_value <- fmt_p(lm_coef$p_value)
 kt(lm_coef, digits = c(0, 4, 4, 4, 0, 2), long = TRUE,
    col.names = c("Term", "Estimate (log scale)", "CI low", "CI high", "p-value", "% change"),
-   caption = "Base linear model. The last column is the percentage change in systolic pressure.")
+   caption = "Base linear model. The last column is the percentage change in SBP.")
 ```
 
-Each additional year of age raises systolic pressure by about 0.37%. Women have about 4% lower pressure than men in this model without interaction. Non-Hispanic Black adults are about 5% and Asian adults about 2% higher than non-Hispanic White adults, and college graduates are about 3% lower than adults with the lowest education. Cholesterol has a small but clear effect on measured pressure, about `r sprintf("%.1f", 100 * (exp(40 * lm_coef$estimate[lm_coef$term == "cholesterol"]) - 1))`% for a difference of 40 mg/dL (about one standard deviation), although it does not predict the diagnosis in the GLM or the GAM. Former and current smokers have slightly lower pressure than never-smokers, which is unexpected and should not be over-interpreted. BMI and diabetes show almost no effect on measured pressure (0.03% per BMI unit; -0.2% for diabetes, neither significant), although both strongly predict the diagnosis. To check whether treatment hides these effects, we refitted the base model on the `r format(bmi_un$n, big.mark = ",")` training adults who take no blood-pressure medicine. The BMI effect becomes clearer (`r sprintf("%.2f", bmi_un$pct_change)`% per unit, interval `r sprintf("%.2f", bmi_un$pct_low)` to `r sprintf("%.2f", bmi_un$pct_high)`, against `r sprintf("%.2f", bmi_all$pct_change)`% in all adults) but stays small, and diabetes still shows no effect. The intervals overlap, so treatment explains at most part of the gap between measured pressure and diagnosis. Medication is used only in this check, never as a predictor of the diagnosis, because taking medicine implies a diagnosis.
+Each year of age raises SBP by about 0.37%. Women have about 4% lower pressure than men in this model without interaction. Non-Hispanic Black adults are about 5% and Asian adults about 2% higher than non-Hispanic White adults, and college graduates are about 3% lower than adults with the lowest education. Cholesterol has a small but clear effect on SBP, about `r sprintf("%.1f", 100 * (exp(40 * lm_coef$estimate[lm_coef$term == "cholesterol"]) - 1))`% for a difference of 40 mg/dL (about one standard deviation), although it does not predict the diagnosis in the GLM or the GAM. Smokers have slightly lower pressure than never-smokers, an unexpected result we do not over-interpret. BMI and diabetes show almost no effect on SBP (0.03% per BMI unit; -0.2% for diabetes, neither significant), although both strongly predict the diagnosis. To check whether treatment hides these effects, we refitted the base model on the `r format(bmi_un$n, big.mark = ",")` training adults who take no antihypertensive medicine. The BMI effect becomes clearer (`r sprintf("%.2f", bmi_un$pct_change)`% per unit, interval `r sprintf("%.2f", bmi_un$pct_low)` to `r sprintf("%.2f", bmi_un$pct_high)`, against `r sprintf("%.2f", bmi_all$pct_change)`% in all adults) but stays small, and diabetes still shows no effect. The intervals overlap, so treatment explains at most part of the gap. Medication is used only in this check, never as a predictor, because taking medicine implies a diagnosis.
 
-The model explains only about a quarter of the variation, also among the untreated adults (R-squared `r sprintf("%.2f", bmi_un$r_squared)`), which is expected, because genetics and salt intake are not recorded and a single visit's measurement varies. The residuals are approximately normal with a mild remaining variance pattern, so we use the coefficients for direction and size and do not over-interpret the p-values. No single person drives the model.
+The model explains only about a quarter of the variation, also among the untreated adults (R-squared `r sprintf("%.2f", bmi_un$r_squared)`), as expected: genetics and salt intake are not recorded, and one visit's reading varies. The residuals are approximately normal with a mild remaining variance pattern, so we use the coefficients for direction and size and do not over-interpret the p-values. No single person drives the model.
 
 ```{r lm-infl}
 kt(relabel(read.csv("results/lm_influence.csv")), digits = 4,
@@ -356,9 +421,7 @@ kt(relabel(read.csv("results/lm_influence.csv")), digits = 4,
 
 # Binomial GLM
 
-*Michele Mogos took the lead on this method.*
-
-We compared the same six candidates, with the same rule applied to the cross-validated log loss and a margin of 0.001. Here the model with the age-by-sex interaction also has the lowest log loss (`r sprintf("%.4f", glm_cv$log_loss[glm_cv$model == sel_glm])`), so the choice does not depend on the rule: again only the age-by-sex interaction looks useful.
+We compared the same six candidates, with the same rule applied to the cross-validated log loss and a margin of 0.001. Here the age-by-sex model also has the lowest log loss (`r sprintf("%.4f", glm_cv$log_loss[glm_cv$model == sel_glm])`), so the rule does not matter.
 
 ```{r glm-cv}
 glm_tab <- glm_cv
@@ -367,20 +430,16 @@ kt(relabel(glm_tab), digits = 4,
    caption = "Cross-validated performance of the logistic models. The threshold is chosen on the out-of-fold predictions; AUC and log loss do not depend on it.")
 ```
 
-Fold by fold, the selected model beats the base model in `r pr(glm_pair, "base", "folds_ref_better")` of 5 folds (difference in log loss `r f4(pr(glm_pair, "base", "diff_mean"))`, rough interval `r f4(pr(glm_pair, "base", "diff_low"))` to `r f4(pr(glm_pair, "base", "diff_high"))`). Its gain over the spline model without interaction is smaller and less certain: it wins `r pr(glm_pair, "ext_none", "folds_ref_better")` of 5 folds and the interval includes zero. The age-by-sex term is therefore clearly supported for measured pressure, but only suggested for the diagnosis.
+Fold by fold, the selected model beats the base model in `r pr(glm_pair, "base", "folds_ref_better")` of 5 folds (difference in log loss `r f4(pr(glm_pair, "base", "diff_mean"))`, rough interval `r f4(pr(glm_pair, "base", "diff_low"))` to `r f4(pr(glm_pair, "base", "diff_high"))`). Its gain over the spline model without interaction is smaller and less certain: it wins `r pr(glm_pair, "ext_none", "folds_ref_better")` of 5 folds and the interval includes zero. The age-by-sex term is therefore clearly supported for SBP, but only suggested for the diagnosis.
 
 ```{r glm-paired}
 kt(pair_tab(glm_pair, sel_glm),
    caption = "Fold-by-fold comparison of each logistic model with the selected one: difference in log loss; a positive value means worse than the selected model.")
 ```
 
-A model that ignores the predictors and predicts 37.8% for everyone has an AUC of 0.50 and a log loss of about 0.663. The base model reaches an AUC of 0.791 and a log loss of 0.530, and the extended model with splines and the age-by-sex interaction reaches 0.799 and 0.5225. Flexibility adds a little: as the GAM below confirms, flexible models on these predictors land near an AUC of 0.80, which suggests that this is about how much information the predictors carry about the diagnosis. Accuracy, sensitivity and specificity depend on the threshold and are therefore not comparable across models.
+Predicting 37.8% for everyone gives an AUC of 0.50 and a log loss of 0.663. The base model reaches an AUC of 0.791 and a log loss of 0.530, and the extended model with splines and the age-by-sex interaction reaches 0.799 and 0.5225. Flexibility adds little: as the GAM confirms, flexible models on these predictors land near an AUC of 0.80, the information the predictors seem to carry.
 
-```{r glm-age-sex, fig.pos="H", fig.cap="Probability of diagnosed hypertension predicted by the selected logistic model across age, for men and women, with the other predictors held at the same typical adult as for the linear model."}
-show_fig("fig_glm_age_sex.png")
-```
-
-The same interaction appears on the probability of a diagnosis. For a typical adult, the predicted probability rises from `r pc(gv("p_30", "Male"))` at age 30 to `r pc(gv("p_70", "Male"))` at 70 for men, and from `r pc(gv("p_30", "Female"))` to `r pc(gv("p_70", "Female"))` for women, about `r sprintf("%.0f", 100 * gv("p_per_decade", "Male"))` and `r sprintf("%.0f", 100 * gv("p_per_decade", "Female"))` percentage points per decade. Women start at about half the men's probability and `r if (gv("p_70", "Female") > gv("p_70", "Male")) paste0("overtake them from about age ", cross_age("GLM")) else "stay lower at all ages"`, the same pattern as in the exploratory Figure 4. Unlike for measured pressure, the two bands overlap from middle age onwards, so the exact crossing point is uncertain. As for the linear model, we read the other predictors from the base model, where each has a single odds ratio.
+As for the linear model, we read the other predictors from the base model, where each has a single odds ratio.
 
 ```{r glm-coef}
 glm_coef <- read.csv("results/coef_glm_base.csv")
@@ -390,11 +449,15 @@ kt(glm_coef, digits = c(0, 3, 3, 3, 3, 0), long = TRUE,
    caption = "Base logistic model: odds ratios with 95% confidence intervals.")
 ```
 
-Each year of age multiplies the odds of a diagnosis by 1.059 (about 1.8 per ten years), and each BMI unit by 1.063 (about 1.36 for 5 units). Diabetes more than doubles the odds (2.33, interval 1.83 to 2.98). Part of this may be detection rather than risk: adults with diagnosed diabetes see a doctor regularly, so high blood pressure is more likely to be found and recorded. Compared with non-Hispanic White adults, non-Hispanic Black adults have 1.86 times the odds and Mexican American adults 0.62 times. Each day of vigorous activity lowers the odds by about 7% (0.93). Sex, education, income, cholesterol, sleep, smoking and alcohol show no clear effect once age and the other variables are in the model, which confirms that their raw differences in the exploratory figures mostly reflect age.
+Each year of age multiplies the odds of a diagnosis by 1.059 (about 1.8 per ten years), and each BMI unit by 1.063 (about 1.36 for 5 units). Diabetes more than doubles the odds (2.33, interval 1.83 to 2.98). Part of this may be detection: adults with diabetes see a doctor regularly, so high pressure is more likely to be found. Compared with non-Hispanic White adults, non-Hispanic Black adults have 1.86 times the odds and Mexican American adults 0.62 times. Each day of vigorous activity lowers the odds by about 7% (0.93). Sex, education, income, cholesterol, sleep, smoking and alcohol show no clear effect after adjustment, so their raw differences mostly reflect age.
+
+For a typical adult, the selected model's probability of a diagnosis (figure below) rises from `r pc(gv("p_30", "Male"))` at age 30 to `r pc(gv("p_70", "Male"))` at 70 for men, and from `r pc(gv("p_30", "Female"))` to `r pc(gv("p_70", "Female"))` for women, about `r sprintf("%.0f", 100 * gv("p_per_decade", "Male"))` and `r sprintf("%.0f", 100 * gv("p_per_decade", "Female"))` percentage points per decade. Women start at about half the men's probability and `r if (gv("p_70", "Female") > gv("p_70", "Male")) paste0("overtake them from about age ", cross_age("GLM")) else "stay lower at all ages"`, the same pattern as in the exploratory analysis (Section 3.2). Unlike for SBP, the bands overlap from middle age, so the crossing is uncertain.
+
+```{r glm-age-sex, fig.pos="!htb", out.width="55%", fig.cap="Probability of diagnosed hypertension predicted by the selected logistic model across age, by sex, for the same typical adult as for the linear model."}
+show_fig("fig_glm_age_sex.png")
+```
 
 # GAM
-
-*Michele Mogos took the lead on this method.*
 
 ```{r gam-load}
 gam_cv  <- read.csv("results/cv_gam.csv")
@@ -414,7 +477,7 @@ auc_glm <- glm_cv$auc[glm_cv$model == "ext_age_sex"]
 
 ## Model and choices
 
-The GAM uses the same 12 predictors as the binomial GLM. Age, BMI, total cholesterol and sleep duration enter as penalised smooth terms (cubic regression splines with shrinkage, estimated by REML), so a term with no signal can be shrunk to zero. The other predictors stay parametric, and vigorous-activity days stay linear because the variable takes only the values 0 to 7. We compared two candidates by five-fold cross-validation on the same fixed folds as the other models: a GAM with one age curve for everybody, and a GAM with a separate age curve for men and women. As for the GLM, the rule was to keep the simplest candidate whose log loss is within 0.001 of the best. The test rows were not used.
+The GAM uses the same 12 predictors as the GLM. Age, BMI, total cholesterol and sleep duration enter as penalised smooth terms (cubic regression splines with shrinkage, estimated by REML), so a term with no signal can be shrunk to zero. The other predictors stay parametric; vigorous days stay linear (values 0 to 7). On the shared folds we compared a GAM with one age curve and one with a separate age curve per sex, with the same rule as for the GLM (simplest candidate within 0.001 log loss of the best).
 
 ## Cross-validated performance
 
@@ -436,7 +499,7 @@ kt(cmp, digits = 4,
    caption = "Five-fold cross-validation on the training rows (same folds for all models).")
 ```
 
-Letting the age curve differ by sex lowers the log loss by `r round(ll_base - ll_sex, 4)`, more than the 0.001 margin, so the GAM with a separate age curve for each sex is kept. Compared with the logistic model that also has an age-by-sex term, the GAM is better by only `r round(ll_glm - ll_sex, 4)` in log loss and `r round(auc_gam - auc_glm, 3)` in AUC. Fold by fold, the GAM has the lower log loss in `r gvg_ll$folds_gam_better` of the 5 folds, but the average difference is small and its rough 95% interval (`r sprintf("%.4f", gvg_ll$diff_low)` to `r sprintf("%.4f", gvg_ll$diff_high)`) includes zero, so **we do not claim that the GAM predicts better than the GLM**. The natural splines in the GLM already capture the curvature that the data contain.
+Separate age curves by sex lower the log loss by `r round(ll_base - ll_sex, 4)`, more than the 0.001 margin, so they are kept. Against the GLM with the age-by-sex term, the GAM is better by only `r round(ll_glm - ll_sex, 4)` in log loss and `r round(auc_gam - auc_glm, 3)` in AUC. It wins `r gvg_ll$folds_gam_better` of 5 folds, but the rough 95% interval of the difference (`r sprintf("%.4f", gvg_ll$diff_low)` to `r sprintf("%.4f", gvg_ll$diff_high)`) includes zero, so **we do not claim that the GAM predicts better than the GLM**. The GLM's splines already capture the curvature.
 
 ## Smooth effects
 
@@ -449,21 +512,23 @@ sm_tab <- data.frame(
   check.names = FALSE
 )
 kt(sm_tab, digits = 2,
-   caption = "Smooth terms of the GAM. An effective df of 1 is a straight line; a value near 0 means the term was shrunk out of the model.")
+   caption = "Smooth terms of the GAM. Effective df 1 is a straight line; near 0, the term is shrunk out.")
 ```
 
-```{r gam-fig, fig.cap="Estimated smooth effects in the GAM on the log-odds scale, with approximate 95% confidence bands. Age and BMI matter; cholesterol and sleep are flat."}
+```{r gam-fig, fig.pos="!htb", out.width="70%", fig.cap="Estimated smooth effects in the GAM on the log-odds scale, with approximate 95% confidence bands. Age and BMI matter; cholesterol and sleep are flat."}
 show_fig("fig_gam_smooths.png")
 ```
 
-For both sexes the risk rises with age. For men the curve flattens somewhat after about age 60. For women it rises more steeply and almost linearly, starting lower than men at age 20 and ending higher at age 80, which is the age-by-sex pattern already found in the GLM. BMI shows a clear rise up to about 30 kg/m2 and then a plateau; the wide band above BMI 50 reflects how few participants are in that range, so we do not interpret the tail. Total cholesterol and sleep duration are flat at zero (effective df `r sprintf("%.2f", gam_sm$edf[gam_sm$term == "s(cholesterol)"])` and `r sprintf("%.2f", gam_sm$edf[gam_sm$term == "s(sleep)"])`): once the other variables are accounted for, they carry no usable information. The higher share at low cholesterol seen in the exploration therefore does not survive in the model, which suggests that it reflected other characteristics of those adults, such as their age, rather than cholesterol itself. The curves are moderate (effective df between 2 and 3.2), not wiggly, and the basis-size check gave no sign that the smooths are too restricted, because every effective df is far below its basis dimension.
+Risk rises with age for both sexes, flattening for men after about 60 and rising more steeply for women, who start lower and end higher: the age-by-sex pattern of the GLM. BMI rises clearly up to about 30 kg/m2 and then plateaus; the wide band above 50 reflects few participants, so we do not interpret the tail. Total cholesterol and sleep duration are flat at zero (effective df `r sprintf("%.2f", gam_sm$edf[gam_sm$term == "s(cholesterol)"])` and `r sprintf("%.2f", gam_sm$edf[gam_sm$term == "s(sleep)"])`): after adjustment they carry no usable information, so the high share at low cholesterol in the exploration reflected other traits of those adults, such as age. The curves are moderate (effective df 2 to 3.2), and the basis-size check showed no sign of too restricted smooths: every effective df is far below its basis dimension.
 
 ## Parametric terms
+
+The parametric terms agree with the GLM. Diabetes has the largest effect (odds ratio about 2.35), followed by non-Hispanic Black ethnicity (about 1.87) relative to non-Hispanic White adults, and Mexican American adults have lower odds (about 0.55). More days of vigorous activity go with slightly lower odds, and former smokers have slightly higher odds. The sex coefficient is not significant. Because each sex has its own centred age curve, it only compares men and women on average over the sample's ages; the age curves above show how the gap changes, so it is not the sex effect at any particular age.
 
 ```{r gam-par-table}
 par_tab <- gam_par[gam_par$term != "(Intercept)", ]
 par_tab <- data.frame(
-  Term = par_tab$term,
+  Term = sub("^(sex|race|education|smoking|alcohol|diabetes)(.+)$", "\\1: \\2", par_tab$term),
   `Odds ratio` = par_tab$odds_ratio,
   `95% CI` = sprintf("%.2f to %.2f", par_tab$or_low, par_tab$or_high),
   `p-value` = fmt_p(par_tab$p_value),
@@ -473,13 +538,9 @@ kt(par_tab, digits = 2, long = TRUE,
    caption = "Parametric terms of the GAM. Odds ratios compare with the reference category, holding the other variables fixed.")
 ```
 
-The parametric terms agree with the binomial GLM. Diabetes has the largest effect (odds ratio about 2.35), followed by non-Hispanic Black ethnicity (about 1.87) relative to non-Hispanic White adults, and Mexican American adults have lower odds (about 0.55). More days of vigorous activity go with slightly lower odds, and former smokers have slightly higher odds. The coefficient for sex alone is not significant. Because each sex has its own age curve, and each curve is centred on that sex's own data, this coefficient only compares men and women on average over the ages in the sample; how the gap changes with age is carried by the two age curves in the figure above, so the coefficient should not be read as the sex effect at any particular age. As in the other models, these are associations in cross-sectional data and not causal effects, and a diagnosis also depends on having seen a doctor (see Limitations).
-
 # Support vector machine (SVM)
 
-*Esteban Pena took the lead on this method.*
-
-The support vector machine (SVM) investigates whether nonlinear classification improves the prediction of self-reported hypertension diagnosis and provides useful information for prioritising blood pressure screening invitations.
+The SVM investigates whether nonlinear classification improves the prediction of self-reported hypertension diagnosis and provides useful information for prioritising screening invitations.
 
 All 12 original predictors, 2,899 training observations and five predefined cross-validation (CV) folds are retained. The independent test set is reserved for the final model comparison.
 
@@ -546,7 +607,7 @@ rp_cal_plot <- function(d, colour, model) {
       y="Observed diagnosis proportion"
     ) +
     theme_minimal() +
-    theme(legend.position="bottom")
+    theme(legend.position="right")
 }
 
 rp_threshold_table <- function(d) {
@@ -576,7 +637,7 @@ rp_screen_table <- function(d) {
     Lift=rp_fmt(d$lift,2),
     Coverage=rp_pct(d$share_elevated_found)
   ), row.names=FALSE,
-  caption="Exploratory screening results. Random findings are expected counts; coverage is the share of elevated SBP observations reached.")
+  caption="Exploratory screening results. Random findings are expected counts; coverage is the share of elevated SBP reached.")
 }
 
 rp_screen_plot <- function(d, colour, model) {
@@ -702,7 +763,7 @@ caption="Cross-validated performance of the main SVM configurations.")
 
 ### Linear kernel
 
-```{r svm-final-linear-tuning, out.width="85%", fig.pos="H", fig.cap="Linear SVM cost optimisation. The outlined point indicates the selected linear configuration."}
+```{r svm-final-linear-tuning, out.width="65%", fig.pos="!htb", fig.cap="Linear SVM cost optimisation. The outlined point indicates the selected linear configuration."}
 show_fig("fig_svm_linear_tuning.png")
 ```
 
@@ -712,7 +773,7 @@ This indicates that stronger regularisation improves predictive performance with
 
 ### Radial kernel
 
-```{r svm-final-radial-tuning, out.width="90%", fig.pos="H", fig.cap="Radial SVM hyperparameter optimisation. Blank cells were not evaluated. The outlined cell identifies the selected configuration."}
+```{r svm-final-radial-tuning, out.width="70%", fig.pos="!htb", fig.cap="Radial SVM tuning. Blank cells were not evaluated; the outlined cell is the selected configuration."}
 show_fig("fig_svm_radial_tuning.png")
 ```
 
@@ -759,7 +820,7 @@ Discrimination describes how well a model ranks individuals, whereas calibration
 
 A model may discriminate well while systematically overestimating or underestimating probabilities.
 
-```{r svm-final-calibration, fig.width=6, fig.height=4.8, out.width="85%", fig.pos="H", fig.cap="OOF calibration of predicted diagnosis probabilities. Point size represents the number of observations in each fixed-width probability interval."}
+```{r svm-final-calibration, fig.width=5, fig.height=3.4, out.width="60%", fig.pos="!htb", fig.cap="OOF calibration of SVM diagnosis probabilities. Point size shows participants per probability interval."}
 rp_cal_plot(sv_cal,"#E69F00","SVM")
 ```
 
@@ -779,7 +840,7 @@ The calibration results remain descriptive because the OOF predictions were also
 
 ## Model interpretation
 
-Unlike logistic regression, the radial SVM does not provide a single directly interpretable coefficient for each original predictor.
+Unlike the GLM, the radial SVM does not provide a single directly interpretable coefficient for each original predictor.
 
 Its predictions depend on the similarities between an observation and the support vectors. Conditional prediction profiles therefore provide a useful way of investigating the direction and shape of the learned relationships.
 
@@ -787,7 +848,7 @@ All remaining predictors are fixed at their training medians or most frequent ca
 
 ### Age and sex
 
-```{r svm-final-age, out.width="90%", fig.pos="H", fig.cap="Conditional SVM diagnosis probabilities by age and sex for otherwise fixed participant profiles."}
+```{r svm-final-age, out.width="60%", fig.pos="!htb", fig.cap="Conditional SVM diagnosis probabilities by age and sex for otherwise fixed participant profiles."}
 show_fig("fig_svm_age_sex.png")
 ```
 
@@ -809,7 +870,7 @@ Age is top-coded at 80 in NHANES, and the profiles should not be extrapolated be
 
 ### BMI and sex
 
-```{r svm-final-bmi, out.width="90%", fig.pos="H", fig.cap="Conditional SVM diagnosis probabilities by BMI and sex. Other predictors remain fixed at their typical training values."}
+```{r svm-final-bmi, out.width="60%", fig.pos="!htb", fig.cap="Conditional SVM diagnosis probabilities by BMI and sex, other predictors at typical training values."}
 show_fig("fig_svm_bmi_sex.png")
 ```
 
@@ -829,7 +890,7 @@ Both the age and BMI profiles describe conditional model predictions. They do no
 
 ### Predictive variable importance
 
-```{r svm-final-importance, eval=sv_has_importance, fig.width=7, fig.height=4.8, out.width="90%", fig.pos="H", fig.cap="Held-out SVM permutation importance. Whiskers represent one standard deviation across five permutations."}
+```{r svm-final-importance, eval=sv_has_importance, fig.width=6, fig.height=3, out.width="65%", fig.pos="!htb", fig.cap="Held-out SVM permutation importance. Whiskers: one SD across five permutations."}
 ggplot(sv_imp,aes(importance,reorder(variable,importance))) +
   geom_col(fill="#E69F00") +
   geom_errorbar(
@@ -903,7 +964,7 @@ Importantly, these classifications concern reported diagnosis, not current measu
 
 ### Screening utility and customer gains
 
-The screening analysis addresses a different practical objective: identifying participants without a reported diagnosis who nevertheless have elevated measured systolic blood pressure (SBP).
+The screening analysis addresses a different practical objective: identifying participants without a reported diagnosis who nevertheless have elevated measured SBP.
 
 The `r sv_s20$eligible` eligible participants are ranked according to their OOF predicted probabilities.
 
@@ -915,7 +976,7 @@ The invitation budget is independent of the previously selected classification t
 rp_screen_table(sv_screen)
 ```
 
-```{r svm-final-screening-coverage, fig.width=7, fig.height=4.5, out.width="90%", fig.pos="H", fig.cap="SVM-guided screening coverage relative to expected random selection."}
+```{r svm-final-screening-coverage, fig.width=6, fig.height=3.2, out.width="70%", fig.pos="!htb", fig.cap="SVM-guided screening coverage relative to expected random selection."}
 rp_screen_plot(sv_screen,"#E69F00","SVM")
 ```
 
@@ -963,9 +1024,7 @@ The results support further evaluation of the SVM as a screening prioritisation 
 
 # Neural network (NN)
 
-*Esteban Pena took the lead on this method.*
-
-The neural network (NN) investigates whether flexible nonlinear relationships and interactions improve the prediction of self-reported hypertension diagnosis. All 12 original predictors, 2,899 training observations and five predefined cross-validation folds are retained.
+The NN investigates whether flexible nonlinear relationships and interactions improve the prediction of self-reported hypertension diagnosis. All 12 original predictors, 2,899 training observations and five predefined cross-validation folds are retained.
 
 ```{r nn-final-load, include=FALSE}
 stopifnot(file.exists("results/nn_complete.txt"))
@@ -1123,7 +1182,7 @@ Full one-hot encoding transforms the six categorical predictors into 21 binary i
 
 Models are fitted using R's `nnet` package with binary cross-entropy, L2 weight decay and BFGS optimisation. Cross-entropy penalises confident incorrect predictions, while weight decay discourages large weights and controls model complexity.
 
-We evaluate 1, 2, 3 and 5 hidden neurons combined with decay values of 0, 0.001, 0.01, 0.1, 1 and 10. Because the optimisation objective is non-convex, three independently initialised networks are fitted per configuration and fold, and their predicted probabilities are averaged. Fits reaching the 600-iteration limit are continued once. Selection minimises pooled out-of-fold (OOF) log loss among fully converged configurations.
+We evaluate 1, 2, 3 and 5 hidden neurons combined with decay values of 0, 0.001, 0.01, 0.1, 1 and 10. Because the optimisation objective is non-convex, three independently initialised networks are fitted per configuration and fold, and their predicted probabilities are averaged. Fits reaching the 600-iteration limit are continued once. Selection minimises pooled OOF log loss among fully converged configurations.
 
 ## Cross-validation results
 
@@ -1145,7 +1204,7 @@ The optimal decay increases from 0.01 for one neuron to 1 for three and five neu
 
 ### Regularisation, overfitting and optimisation stability
 
-```{r nn-final-overfitting, out.width="85%", fig.pos="!htbp", fig.cap="Training and pooled OOF log loss by network width and weight decay. Both losses exclude the regularisation penalty."}
+```{r nn-final-overfitting, out.width="65%", fig.pos="!htbp", fig.cap="Training and pooled OOF log loss by network width and weight decay, without the regularisation penalty."}
 show_fig("fig_nn_train_validation.png")
 ```
 
@@ -1167,7 +1226,7 @@ A prevalence-only reference, estimated separately within each CV training fold, 
 
 Across the five validation folds, AUC ranges from `r rp_fmt(min(nn_folds$auc))` to `r rp_fmt(max(nn_folds$auc))`, and log loss from `r rp_fmt(min(nn_folds$log_loss))` to `r rp_fmt(max(nn_folds$log_loss))`. These results remain descriptive because the folds overlap in their training observations and were used for model selection. The selected ensemble is refitted on all training observations and saved for the independent test evaluation.
 
-```{r nn-final-calibration, fig.width=6, fig.height=4.5, out.width="70%", fig.pos="!htbp", fig.cap="OOF calibration of NN diagnosis probabilities. Point size represents the number of participants in each probability interval."}
+```{r nn-final-calibration, fig.width=5, fig.height=3.4, out.width="60%", fig.pos="!htbp", fig.cap="OOF calibration of NN diagnosis probabilities. Point size shows participants per probability interval."}
 rp_cal_plot(nn_cal,"#CC79A7","NN")
 ```
 
@@ -1179,11 +1238,11 @@ While discrimination is particularly relevant for ranking participants, calibrat
 
 ## Model interpretation
 
-Individual neural network weights cannot be interpreted directly as adjusted odds ratios because predictions result from interconnected nonlinear transformations. We therefore use held-out permutation importance to assess predictive relevance and conditional prediction profiles to investigate the learned relationships.
+Individual NN weights cannot be interpreted directly as adjusted odds ratios because predictions result from interconnected nonlinear transformations. We therefore use held-out permutation importance to assess predictive relevance and conditional prediction profiles to investigate the learned relationships.
 
 ### Predictive variable importance
 
-```{r nn-final-importance, out.width="85%", fig.pos="!htbp", fig.cap="Increase in pooled OOF log loss after predictor permutation. Whiskers represent one standard deviation across five permutations, not confidence intervals."}
+```{r nn-final-importance, out.width="65%", fig.pos="!htbp", fig.cap="Increase in pooled OOF log loss after permuting each predictor. Whiskers: one SD across five permutations."}
 show_fig("fig_nn_importance.png")
 ```
 
@@ -1197,7 +1256,7 @@ Education, vigorous activity and smoking make small positive contributions, whil
 
 ### Age, BMI and sex
 
-```{r nn-final-age-bmi, out.width="48%", fig.show="hold", fig.pos="!htbp", fig.cap="Conditional NN prediction profiles for age (left) and BMI (right), by sex. Other predictors are fixed at their training medians or modal categories. BMI is restricted to the central 90 percent of its training distribution."}
+```{r nn-final-age-bmi, out.width="48%", fig.show="hold", fig.pos="!htbp", fig.cap="Conditional NN profiles for age (left) and BMI (right, central 90% of its range), by sex, other predictors at training medians or modal categories."}
 knitr::include_graphics(file.path(
   "results/figures/report",
   c("fig_nn_age_sex.png","fig_nn_bmi_sex.png")
@@ -1216,7 +1275,7 @@ The corresponding increases are `r rp_fmt(nn_change(nn_bmi,"bmi",25,40,"Male"),1
 
 ### Diabetes, age and sex
 
-```{r nn-final-diabetes, fig.width=7, fig.height=3.8, out.width="85%", fig.pos="!htbp", fig.cap="Conditional age profiles by reported diabetes status and sex, holding the remaining predictors constant."}
+```{r nn-final-diabetes, fig.width=6.5, fig.height=3, out.width="75%", fig.pos="!htbp", fig.cap="Conditional NN age profiles by diabetes status and sex, other predictors held constant."}
 ggplot(nn_diab,aes(age,probability,colour=diabetes)) +
   geom_line(linewidth=1) +
   facet_wrap(~sex) +
@@ -1247,7 +1306,7 @@ Relatively few younger participants report diabetes, limiting the support for so
 
 ### Race and ethnicity
 
-```{r nn-final-race, fig.width=7, fig.height=3.8, out.width="85%", fig.pos="!htbp", fig.cap="Conditional NN predictions across recorded race/ethnicity categories for otherwise fixed profiles aged 50."}
+```{r nn-final-race, fig.width=6.5, fig.height=3, out.width="75%", fig.pos="!htbp", fig.cap="Conditional NN predictions by race/ethnicity for otherwise fixed profiles aged 50."}
 ggplot(nn_race,aes(probability,race,colour=sex)) +
   geom_point(size=3) +
   facet_wrap(~sex) +
@@ -1292,7 +1351,7 @@ Targeting at least 90% sensitivity reduces false negatives to `r nn_s90$fn`, but
 
 ### Screening utility
 
-The `r nn_s20$eligible` participants without a reported diagnosis are ranked by their OOF probabilities. Measured systolic blood pressure (SBP) is excluded from the predictors and used only to evaluate screening yield. Invitation budgets of 10%, 20% and 30% are independent of the classification threshold.
+The `r nn_s20$eligible` participants without a reported diagnosis are ranked by their OOF probabilities. Measured SBP is excluded from the predictors and used only to evaluate screening yield. Invitation budgets of 10%, 20% and 30% are independent of the classification threshold.
 
 ```{r nn-final-screening-table}
 rp_screen_table(nn_screen)
@@ -1308,7 +1367,7 @@ These results distinguish screening efficiency from coverage: a smaller budget c
 
 ## Final evaluation and customer implications
 
-A small regularised neural network captures meaningful nonlinear relationships and age-dependent sex differences. Regularisation is essential for controlling overfitting, while permutation importance identifies age, BMI, race/ethnicity and diabetes as the principal predictive contributors. The model therefore provides both useful predictive performance and insight into the observed diagnosis patterns.
+A small regularised NN captures meaningful nonlinear relationships and age-dependent sex differences. Regularisation is essential for controlling overfitting, while permutation importance identifies age, BMI, race/ethnicity and diabetes as the principal predictive contributors. The model therefore provides both useful predictive performance and insight into the observed diagnosis patterns.
 
 For the customer, NN-guided prioritisation could identify approximately `r round(nn_s20$extra_found)` additional participants with elevated measured SBP at a fixed 20% invitation budget, increasing screening yield by `r rp_fmt(nn_s20$yield_gain_pp,1)` percentage points. This reaches `r rp_pct(nn_s20$share_elevated_found)` of eligible participants with elevated SBP, although `r nn_s20$elevated_total-nn_s20$found_targeted` remain outside the invitation group.
 
@@ -1318,7 +1377,7 @@ The results justify further evaluation of the NN as a screening prioritisation s
 
 
 
-# Model comparison
+# Recommendation for the screening programme
 
 ```{r comp-load, include=FALSE}
 # Test results from 12_model_comparison.R (the only script that uses the test rows)
@@ -1326,6 +1385,9 @@ tc <- read.csv("results/test_classifiers.csv")
 tp <- read.csv("results/test_paired_bootstrap.csv")
 tl <- read.csv("results/test_lm.csv")
 ts <- read.csv("results/test_screening.csv")
+# Pooled screening check from 12b_screening_pooled.R (OOF training rows + test rows)
+sp <- read.csv("results/screening_pooled.csv")
+sb <- read.csv("results/screening_pooled_boot.csv")
 REF  <- "GLM (splines + age by sex)"
 NULL_M <- "Prevalence only"
 COMP_LABELS <- c("Prevalence only"            = "Prevalence only",
@@ -1339,10 +1401,14 @@ lab <- function(m) unname(COMP_LABELS[m])
 # Labels for running text
 TXT_LABELS <- c("GLM base (all linear)" = "GLM with linear terms only",
                 "GLM (splines + age by sex)" = "GLM with splines and the age-by-sex interaction",
-                "GAM" = "GAM", "SVM (radial)" = "radial SVM", "NN (27-3-1)" = "neural network")
+                "GAM" = "GAM", "SVM (radial)" = "radial SVM", "NN (27-3-1)" = "neural network",
+                "LM (splines + age by sex)" = "linear model (predicted pressure)",
+                "GLM, questionnaire only" = "questionnaire-only GLM",
+                "LM, questionnaire only" = "questionnaire-only linear model")
 txt <- function(m) unname(TXT_LABELS[m])
 pc1 <- function(x) sprintf("%.1f%%", 100 * x)
 f3  <- function(x) sprintf("%.3f", x)
+f1  <- function(x) sprintf("%.1f", x)
 pc0 <- function(x) sprintf("%.0f%%", 100 * x)
 
 m       <- tc[tc$model != NULL_M, ]
@@ -1357,17 +1423,50 @@ lm_ext  <- tl[tl$model == "LM (splines + age by sex)", ]
 lm_base <- tl[tl$model == "LM base (all linear)", ]
 lm_null <- tl[tl$model == "Training mean", ]
 
-clf <- setdiff(names(COMP_LABELS), NULL_M)
-s20 <- subset(ts, budget == 0.2 & sbp_cutoff == 140)
-s20_clf <- s20$found[s20$model %in% clf]
-lift_clf <- ts$lift[ts$model %in% clf]
-# Scenarios in which inviting the oldest first finds at least as many as the best classifier
-age_wins <- sum(sapply(split(ts, list(ts$budget, ts$sbp_cutoff)), function(d)
-  d$found[d$model == "Age only"] >= max(d$found[d$model %in% clf])))
-stopifnot(nrow(tc) == 6L, nrow(tp) == 4L, nrow(s20) == 7L, length(unique(paste(ts$budget, ts$sbp_cutoff))) == 6L)
+# Screening: strategies that use a model, and the two simple rules
+SCR_MODELS <- c("GLM base (all linear)", "GLM (splines + age by sex)", "GAM",
+                "SVM (radial)", "NN (27-3-1)", "LM (splines + age by sex)",
+                "GLM, questionnaire only", "LM, questionnaire only")
+SCR_LABELS <- c("Age only" = "Oldest first (age only)",
+                "Age and sex" = "Age and sex",
+                "GLM, questionnaire only" = "GLM, questionnaire only",
+                "LM, questionnaire only" = "LM, questionnaire only",
+                "GLM (splines + age by sex)" = "GLM, splines + age by sex",
+                "GLM base (all linear)" = "GLM, all linear",
+                "GAM" = "GAM", "SVM (radial)" = "SVM, radial", "NN (27-3-1)" = "NN, 27-3-1",
+                "LM (splines + age by sex)" = "LM, predicted pressure")
+p20  <- subset(sp, budget == 0.2 & sbp_cutoff == 140)
+p130 <- subset(sp, budget == 0.2 & sbp_cutoff == 130)
+age20 <- p20[p20$model == "Age only", ]
+mod20 <- p20[p20$model %in% SCR_MODELS, ]
+best20 <- mod20[which.max(mod20$per100), ]
+best_b <- sb[sb$model == best20$model, ]
+age_all <- subset(sp, model == "Age only" & sbp_cutoff == 140)
+age_all <- age_all[order(age_all$budget), ]
+# Scenarios (3 budgets x 2 cut-offs) in which the age rule finds at least as many
+# as the best model, pooled rows and test rows
+wins <- function(d) sum(sapply(split(d, list(d$budget, d$sbp_cutoff)), function(x)
+  x$found[x$model == "Age only"] >= max(x$found[x$model %in% SCR_MODELS]) - 1e-9))
+age_wins_pool <- wins(sp)
+age_wins_test <- wins(ts)
+# Largest advantage of any model over the age rule, found per 100 invited, over the six scenarios
+max_gap <- max(sapply(split(sp, list(sp$budget, sp$sbp_cutoff)), function(x)
+  max(x$per100[x$model %in% SCR_MODELS]) - x$per100[x$model == "Age only"]))
+s20t <- subset(ts, budget == 0.2 & sbp_cutoff == 140)
+d_txt <- function(mm) { b <- sb[sb$model == mm, ]
+  sprintf("%+.1f per 100, 95%% interval %+.1f to %+.1f", b$diff, b$diff_low, b$diff_high) }
+q_glm <- p20[p20$model == "GLM, questionnaire only", ]
+q_lm  <- p20[p20$model == "LM, questionnaire only", ]
+lm_full <- p20[p20$model == "LM (splines + age by sex)", ]
+stopifnot(nrow(tc) == 6L, nrow(tp) == 4L, nrow(p20) == 10L, nrow(s20t) == 8L, nrow(q_glm) == 1L,
+          length(unique(paste(sp$budget, sp$sbp_cutoff))) == 6L, nrow(best_b) == 1L)
 ```
 
-All classifiers use the same 12 predictors, training rows and folds, and each was tuned on the training rows only. The `r n_test` test rows were used once, for this chapter. We rank the models by log loss, AUC and Brier score, which judge the predicted probabilities directly. Accuracy, sensitivity and specificity depend on each model's own Youden threshold, so we do not use them for ranking.
+All classifiers use the same 12 predictors, training rows and folds, and were tuned on the training rows only. The `r n_test` test rows were used once, for this chapter.
+
+## Which model predicts best
+
+We rank the models by log loss, AUC and Brier score, which judge the probabilities directly, not by accuracy, sensitivity or specificity, which depend on each model's own threshold.
 
 ```{r comp-table}
 pt <- tp[match(tc$model, tp$model), ]
@@ -1385,20 +1484,66 @@ kt(data.frame(
   caption = "Classifiers on the test rows. 'Difference' is the paired difference in test log loss from the GLM with splines (2,000 bootstrap resamples of the test rows); a positive value means worse.")
 ```
 
-**No model predicts better than the others.** All five cut the log loss by `r pc0(min(red))` to `r pc0(max(red))` compared with predicting the prevalence for everyone, reach AUCs between `r f3(min(m$auc))` and `r f3(max(m$auc))`, and have Brier scores of `r f3(min(m$brier))` to `r f3(max(m$brier))` (prevalence only: `r f3(tc$brier[tc$model == NULL_M])`). The `r txt(best_te)` has the lowest test log loss, but `r if (ties_ll) "every paired interval includes zero" else "not every paired interval includes zero"`: on these rows, differences of a few thousandths cannot be told apart from chance. The ranking also changed: the `r txt(best_cv)` was best in cross-validation. Every model is `r f3(min(drop))` to `r f3(max(drop))` worse in log loss than in cross-validation, including the base GLM, which was not tuned (`r f3(drop[m$model == "GLM base (all linear)"])`). The drop therefore reflects the test sample more than overfitting. The probabilities are well calibrated on average: the mean prediction is `r pc1(min(m$mean_predicted))` to `r pc1(max(m$mean_predicted))`, against `r pc1(m$observed[1])` observed.
+**No model predicts better than the others.** All five cut the log loss by `r pc0(min(red))` to `r pc0(max(red))` compared with predicting the prevalence for everyone, reach AUCs between `r f3(min(m$auc))` and `r f3(max(m$auc))`, and have Brier scores of `r f3(min(m$brier))` to `r f3(max(m$brier))` (prevalence only: `r f3(tc$brier[tc$model == NULL_M])`). The `r txt(best_te)` has the lowest test log loss, but `r if (ties_ll) "every paired interval includes zero" else "not every paired interval includes zero"`: on these rows, differences of a few thousandths cannot be told apart from chance. The ranking also changed: the `r txt(best_cv)` was best in cross-validation. Every model is `r f3(min(drop))` to `r f3(max(drop))` worse in log loss than in cross-validation, including the base GLM, which was not tuned (`r f3(drop[m$model == "GLM base (all linear)"])`). The drop reflects the test sample more than overfitting.
 
-**Measured pressure (LM).** On the test rows, the extended linear model misses systolic pressure by `r sprintf("%.1f", lm_ext$rmse_mmHg)` mmHg (RMSE), against `r sprintf("%.1f", lm_null$rmse_mmHg)` mmHg when predicting the training mean, and it explains `r pc0(lm_ext$r2)` of the variation. The age-by-sex interaction that helped in cross-validation adds almost nothing here (base model: `r sprintf("%.1f", lm_base$rmse_mmHg)` mmHg). The LM helps to understand blood pressure, but it cannot predict one person's value precisely.
+```{r comp-calibration, out.width="60%", fig.cap="Calibration on the test rows. Each point is one fifth of the test rows, ordered by predicted probability; on the dashed line, predicted and observed shares agree."}
+show_fig("fig_test_calibration.png")
+```
 
-**Screening.** Among the `r s20$eligible[1]` undiagnosed test adults, `r s20$elevated_total[1]` measured 140 mmHg or more. Inviting 20% of them (`r s20$invitations[1]` people) in the order of a classifier's score finds `r min(s20_clf)` to `r max(s20_clf)` of these, against `r sprintf("%.1f", s20$expected_random[1])` expected at random. Simply inviting the oldest first finds `r s20$found[s20$model == "Age only"]`. Across the six scenarios (10, 20 or 30% invited; 130 or 140 mmHg), the classifiers reach `r sprintf("%.1f", min(lift_clf))` to `r sprintf("%.1f", max(lift_clf))` times the random yield. The lists differ by only a few people, so none is clearly better: the age rule finds at least as many as the best classifier in `r age_wins` of the 6 scenarios.
+On average the probabilities can be read at face value: the mean prediction is `r pc1(min(m$mean_predicted))` to `r pc1(max(m$mean_predicted))`, against `r pc1(m$observed[1])` observed.
 
-**Recommendation.** We recommend the **logistic GLM with splines and the age-by-sex interaction**. It predicts as well as the GAM, SVM and NN, its effects can be explained as odds ratios and curves, and it fits in seconds with the same result every time. The SVM and NN remain useful as a check: two flexible models found no important pattern that the GLM missed. For screening, ranking undiagnosed adults by age gives most of the gain without a BMI measurement or a blood test.
+**Measured pressure (LM).** On the test rows, the extended LM misses SBP by `r sprintf("%.1f", lm_ext$rmse_mmHg)` mmHg RMSE, against `r sprintf("%.1f", lm_null$rmse_mmHg)` mmHg when predicting the training mean, and it explains `r pc0(lm_ext$r2)` of the variation. The age-by-sex interaction that helped in cross-validation adds almost nothing here (base model: `r sprintf("%.1f", lm_base$rmse_mmHg)` mmHg). The LM explains SBP but cannot predict one person's value precisely.
+
+## Who to invite first
+
+The planner's target is an adult with high measured pressure who has never been told so. We therefore rank only the adults *without* a self-reported diagnosis, invite the top 10%, 20% or 30%, and count how many of the invited measured 140 mmHg or more (an exploratory target: the mean of up to three readings at one visit, not a clinical diagnosis). Measured pressure is never a predictor. The test rows alone contain only `r s20t$elevated_total[1]` such adults, too few to separate strategies. We therefore pool them with the training rows, each scored out of fold by a model that never saw it, which gives `r format(age20$eligible, big.mark = ",")` undiagnosed adults, `r age20$elevated_total` of them with high pressure. The baselines are inviting the oldest first and a logistic model with only age and sex. Because a county has no examination data before inviting, we also refit the selected GLM and LM without BMI and cholesterol, which need an examination or blood test ("questionnaire only").
+
+```{r comp-screening}
+w <- subset(sp, sbp_cutoff == 140)
+w <- w[w$model %in% names(SCR_LABELS), ]
+tab <- do.call(rbind, lapply(names(SCR_LABELS), function(mm) {
+  d <- w[w$model == mm, ]; d <- d[order(d$budget), ]
+  data.frame(Strategy = SCR_LABELS[[mm]],
+             `10% invited` = f1(d$per100[1]), `20% invited` = f1(d$per100[2]),
+             `30% invited` = f1(d$per100[3]),
+             `Reached at 20%` = pc0(d$coverage[2]), check.names = FALSE)
+}))
+tab <- rbind(data.frame(Strategy = "Random (or invite everyone)",
+                        `10% invited` = f1(age20$per100_random), `20% invited` = f1(age20$per100_random),
+                        `30% invited` = f1(age20$per100_random), `Reached at 20%` = "20%",
+                        check.names = FALSE), tab)
+kt(tab, row.names = FALSE,
+   caption = sprintf("Adults with measured pressure of 140 mmHg or more found per 100 invited, among the %d adults without a self-reported diagnosis (out-of-fold training rows and test rows pooled). The last column is the share of all %d such adults found when 20 percent are invited.",
+                     age20$eligible, age20$elevated_total))
+```
+
+**No model clearly beats inviting the oldest first.** At a 20% budget, the age rule finds `r f1(age20$per100)` adults with high pressure per 100 invitations, `r f1(age20$per100 / age20$per100_random)` times as many as random invitations (`r f1(age20$per100_random)` per 100), and reaches `r pc0(age20$coverage)` of them. The best model, the `r txt(best20$model)`, finds `r f1(best20$per100)` per 100; its difference to the age rule is `r sprintf("%+.1f", best_b$diff)` per 100 (bootstrap 95% interval `r sprintf("%+.1f", best_b$diff_low)` to `r sprintf("%+.1f", best_b$diff_high)`), and `r if (all(sb$diff_low[sb$model %in% SCR_MODELS] < 0 & sb$diff_high[sb$model %in% SCR_MODELS] > 0)) "every model's interval includes zero" else "not every model's interval includes zero"`. `r if (best20$model == "LM (splines + age by sex)") "That the best ranking comes from the linear model is no accident: it is the only model trained on measured pressure, the planner's actual target, while the classifiers learn the diagnosis." else ""` Across all six scenarios (10, 20 or 30% invited; 130 or 140 mmHg), the best model finds at most `r f1(max_gap)` more adults per 100 invitations than the age rule. The SVM and NN were tuned on these same OOF predictions, which can only flatter them, and still do not beat age. Adding sex to age changes almost nothing.
+
+**What a short questionnaire and examination data add.** The questionnaire-only GLM finds `r f1(q_glm$per100)` per 100 (`r d_txt("GLM, questionnaire only")` against the age rule) and the questionnaire-only LM `r f1(q_lm$per100)` (`r d_txt("LM, questionnaire only")`). The linear model with BMI and cholesterol finds `r f1(lm_full$per100)` (`r d_txt("LM (splines + age by sex)")`). Information beyond age therefore helps little for ranking, and the only candidate gain needs examination data.`r if (q_glm$per100 >= p20$per100[p20$model == "GLM (splines + age by sex)"]) " Dropping BMI and cholesterol does not hurt the GLM's ranking; if anything it helps. This matches the linear model in Section 4: BMI hardly changes measured pressure, so it helps to predict who has been diagnosed, but not who has high pressure without knowing it." else ""`
+
+**The budget is the planner's choice.** A larger budget reaches more adults with high pressure but finds fewer per invitation: with the age rule, coverage rises from `r pc0(age_all$coverage[1])` to `r pc0(age_all$coverage[3])` when the budget grows from 10% to 30%, while the yield falls from `r f1(age_all$per100[1])` to `r f1(age_all$per100[3])` per 100. Whether a missed case or a wasted invitation costs more is the planner's call.
+
+## Recommendation
+
+1. **With only age and sex on record: invite the oldest first.** It reaches about as many adults with high pressure as the best model, needs no examination or blood test, and is easy to explain. A short questionnaire is not worth its cost for building the list.
+2. **With BMI and blood values on record (e.g. clinic records): test the linear model in a pilot.** It is trained on measured pressure, the planner's actual target, and ranks slightly better than age, but the gain is within chance in our data.
+3. **Use the GLM with splines and the age-by-sex interaction to understand risk.** It predicts the diagnosis as well as the GAM, SVM and NN, reads as odds ratios and probability curves, and fits in seconds with the same result every time. It shows who is at higher risk at the same age (higher BMI, diabetes, non-Hispanic Black adults), which can guide where invitations are promoted.
+4. **Keep the flexible models as a check, not as a tool.** Two flexible models found no important pattern that the GLM missed.
 
 # Conclusions
 
-*To be written when all models are finished.*
+```{r concl-load, include=FALSE}
+# Uses the objects created in the comp-load chunk of Section 9
+glm_ext20 <- p20[p20$model == "GLM (splines + age by sex)", ]
+```
+
+**For the client.** Ranking undiagnosed adults by age is the most practical way to build the invitation list: it finds `r f1(age20$per100 / age20$per100_random)` times as many adults with high pressure as random invitations, no model does clearly better, and the only candidate gain needs an examination and a blood test. The models remain valuable for understanding who is at risk (Section 9.3). We recommend three next steps: a small pilot that invites by age and records who attends and who is newly diagnosed; a check of invitation and detection rates by ethnic group before any model-based list is used; and a repeat of the analysis with the survey weights and a more recent NHANES cycle.
+
+**What we learned from the methods.** Five methods of very different flexibility reach almost the same performance (test AUC `r f3(min(m$auc))` to `r f3(max(m$auc))`): with these 12 predictors, the information in the data, not the choice of method, sets the limit. Cross-validation kept the simpler candidate whenever a gain was within noise; the age-by-sex interaction was the only addition kept, clearly supported only for measured pressure. The GAM confirmed the shapes used by the GLM and removed cholesterol and sleep, while the SVM and NN needed regularisation to avoid overfitting and found no pattern that the GLM missed. The most important choice was the target, not the method. The classifiers learn who has been diagnosed, which partly reflects who sees a doctor; the linear model learns measured pressure. For finding undetected high pressure, the model trained on measured pressure ranked best, and dropping BMI, which predicts the diagnosis but hardly the pressure, did not hurt the GLM (`r f1(q_glm$per100)` against `r f1(glm_ext20$per100)` per 100). A model is only as useful as the match between what it learns and what the client needs.
 
 
-# Limitations
+
+# What the model can and cannot do
 
 ```{r lim-load, include=FALSE}
 # Numbers for this chapter come from the saved data and results (nothing is refitted)
@@ -1417,6 +1562,8 @@ tc_lim <- tc_lim[tc_lim$model != "Prevalence only", ]
 auc_halfwidth <- max(tc_lim$auc_high - tc_lim$auc_low) / 2
 ts_lim  <- read.csv("results/test_screening.csv")
 n_elev  <- ts_lim$elevated_total[ts_lim$budget == 0.2 & ts_lim$sbp_cutoff == 140][1]
+sp_lim  <- read.csv("results/screening_pooled.csv")
+n_elev_pool <- sp_lim$elevated_total[sp_lim$budget == 0.2 & sp_lim$sbp_cutoff == 140][1]
 r2_test <- read.csv("results/test_lm.csv")
 r2_test <- r2_test$r2[r2_test$model == "LM (splines + age by sex)"]
 n_test_lim <- nrow(read.csv("results/test_predictions.csv"))
@@ -1434,21 +1581,25 @@ cross_svm <- cross_age_lim("effects_svm_age_sex.csv")
 cross_nn  <- cross_age_lim("effects_nn_age_sex.csv")
 ```
 
-- **Outcome.** The diagnosis is self-reported and depends on having seen a doctor, so the models partly learn who uses health care, for example adults with diabetes. Measured pressure comes from a single visit. Blood-pressure medication is used only in the sensitivity check of the linear model; cholesterol-lowering medication is not recorded, and borderline diabetes is counted as "no", which may blur some effects.
+- **Outcome.** The diagnosis is self-reported and depends on having seen a doctor, so the models partly learn who uses health care, e.g. adults with diabetes. Measured pressure comes from a single visit. Cholesterol-lowering medication is not recorded, and borderline diabetes is counted as "no".
 - **Sample.** The analysis is unweighted`r if (!is.na(share_w)) paste0(" (", pct(share_unw), " diagnosed against ", pct(share_w), " with the survey weights)")` and uses the `r pct(n_final / n_adults)` of adults with complete data, who include more non-Hispanic White adults (`r white_in`% against `r white_out`%). The results describe this US sample from 2017 to 2018, not the population or other countries.
-- **Predictors.** Family history, salt intake and sleep apnoea are not recorded, which limits every model (best test AUC `r sprintf("%.2f", max(tc_lim$auc))`; the linear model explains `r pct(r2_test)` of measured pressure). Cholesterol needs a blood test.
-- **Strength of the evidence.** Cross-sectional data show associations, not causes. With `r n_test_lim` test rows, each AUC is known only to about ±`r sprintf("%.2f", auc_halfwidth)`, so "no difference" means that none could be detected. The SVM and NN profiles have no confidence bands, so details such as the age at which women overtake men (`r cross_svm` in the SVM, `r cross_nn` in the NN) are uncertain.
-- **Screening and fairness.** The screening result is a retrospective simulation with only `r n_elev` undiagnosed adults with high pressure, uses models trained on the diagnosis rather than on measured pressure, and assumes that everyone invited attends. Race and ethnicity change the predictions, and performance by subgroup was not checked.
+- **Predictors.** Family history, salt intake and sleep apnoea are not recorded, which limits every model (best test AUC `r sprintf("%.2f", max(tc_lim$auc))`; the linear model explains `r pct(r2_test)` of measured pressure). BMI needs an examination and cholesterol a blood test, so a planner would not have them before screening; the recommended age rule needs neither.
+- **Strength of the evidence.** Cross-sectional data show associations, not causes: the models say who is likely to be diagnosed now, not who will develop hypertension. With `r n_test_lim` test rows, each AUC is known only to about ±`r sprintf("%.2f", auc_halfwidth)`, so "no difference" means that none could be detected. The SVM and NN profiles have no confidence bands, so details such as the age at which women overtake men (`r cross_svm` in the SVM, `r cross_nn` in the NN) are uncertain.
+- **Screening and fairness.** The screening result is a retrospective simulation with `r n_elev_pool` undiagnosed adults with high pressure (only `r n_elev` in the test rows alone), mostly uses models trained on the diagnosis, and assumes that everyone invited attends. Race and ethnicity change the predictions, and performance by subgroup was not checked.
+- **Clinical use.** The models only support the planner's priorities.
 
 
 # Use of generative AI
 
-
+LLMs were used to support structuring, drafting, language refinement and methodological discussion. All content, methodological choices, and conclusions were reviewed, adapted, and approved by the authors. They were most useful for wording and code structure and least reliable on statistical details. Every number, method and interpretation was checked against our own R output.
 
 # Who led which model
 
 | Model | Lead |
 |---|---|
 | Linear model, binomial GLM and GAM | Michele Mogos |
-| SVM | Esteban Pena |
-| Neural network | Esteban Pena |
+| SVM, Neural Network | Esteban Pena |
+
+# References {-}
+
+Fryar CD, Kit B, Carroll MD, Afful J. *Hypertension prevalence, awareness, treatment, and control among adults age 18 and older: United States, August 2021–August 2023.* NCHS Data Brief No. 511. Hyattsville, MD: National Center for Health Statistics; 2024. https://doi.org/10.15620/cdc/164016
