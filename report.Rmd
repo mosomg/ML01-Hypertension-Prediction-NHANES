@@ -589,25 +589,14 @@ rp_calibration <- function(oof) {
 rp_ece <- function(d)
   with(d, sum(n*abs(predicted-observed))/sum(n))
 
-rp_cal_plot <- function(d, colour, model) {
-  ggplot(d, aes(predicted, observed)) +
-    geom_abline(slope=1, intercept=0,
-                linetype=2, colour="grey45") +
-    geom_line(colour=colour, linewidth=.8) +
-    geom_point(aes(size=n), colour=colour) +
-    scale_size_area(max_size=6, name="Participants") +
-    scale_x_continuous(limits=c(0,1),
-                       labels=scales::percent_format()) +
-    scale_y_continuous(limits=c(0,1),
-                       labels=scales::percent_format()) +
-    coord_fixed() +
-    labs(
-      title=paste(model, "probability calibration"),
-      x="Mean predicted probability",
-      y="Observed diagnosis proportion"
-    ) +
-    theme_minimal() +
-    theme(legend.position="right")
+# First age at which the female profile is above the male profile
+rp_cross <- function(d) {
+  w <- merge(d[d$sex=="Female",c("age","probability")],
+             d[d$sex=="Male",c("age","probability")],
+             by="age",suffixes=c("_f","_m"))
+  w <- w[order(w$age),]
+  i <- which(w$probability_f > w$probability_m)
+  if (length(i)) w$age[min(i)] else NA
 }
 
 rp_threshold_table <- function(d) {
@@ -624,46 +613,6 @@ rp_threshold_table <- function(d) {
   caption="Classification outcomes under alternative OOF threshold rules.")
 }
 
-rp_screen_table <- function(d) {
-  d <- d[order(-d$sbp_cutoff,d$budget),]
-
-  kt(data.frame(
-    SBP=d$sbp_cutoff,
-    Budget=rp_pct(d$budget,0),
-    Invitations=d$invitations,
-    Found=d$found_targeted,
-    Random=rp_fmt(d$expected_random,1),
-    Yield=rp_pct(d$yield_targeted),
-    Lift=rp_fmt(d$lift,2),
-    Coverage=rp_pct(d$share_elevated_found)
-  ), row.names=FALSE,
-  caption="Exploratory screening results. Random findings are expected counts; coverage is the share of elevated SBP reached.")
-}
-
-rp_screen_plot <- function(d, colour, model) {
-  d$cutoff <- paste("SBP >=",d$sbp_cutoff,"mmHg")
-  d$invited_share <- d$invitations/d$eligible
-
-  ggplot(d, aes(invited_share,share_elevated_found)) +
-    geom_abline(slope=1,intercept=0,
-                linetype=2,colour="grey45") +
-    geom_line(colour=colour,linewidth=1) +
-    geom_point(colour=colour,size=2.5) +
-    facet_wrap(~cutoff) +
-    scale_x_continuous(limits=c(0,1),
-                       labels=scales::percent_format()) +
-    scale_y_continuous(limits=c(0,1),
-                       labels=scales::percent_format()) +
-    coord_fixed() +
-    labs(
-      title=paste(model,"screening coverage"),
-      x="Share of eligible participants invited",
-      y="Share of elevated SBP observations reached",
-      caption="Dashed line: expected coverage under random selection."
-    ) +
-    theme_minimal()
-}
-
 # SVM results
 sv_best <- rp_read("cv_svm_selected.csv")
 sv_kernels <- rp_read("cv_svm_kernel_comparison.csv")
@@ -676,7 +625,6 @@ sv_summary <- rp_read("svm_summary.csv")
 sv_age <- rp_read("effects_svm_age_sex.csv")
 sv_bmi <- rp_read("effects_svm_bmi_sex.csv")
 sv_thr <- rp_read("svm_threshold_comparison.csv")
-sv_screen <- rp_read("svm_screening_yield.csv")
 sv_oof <- rp_read("oof_svm.csv")
 
 sv_cal <- rp_calibration(sv_oof)
@@ -685,9 +633,6 @@ sv_cm <- subset(sv_thr,strategy=="Youden")
 sv_fixed <- subset(sv_thr,strategy=="Fixed 0.50")
 sv_s80 <- subset(sv_thr,strategy=="Sensitivity >= 80%")
 sv_s90 <- subset(sv_thr,strategy=="Sensitivity >= 90%")
-
-sv_s20 <- subset(sv_screen,sbp_cutoff==140 & abs(budget-.2)<1e-8)
-sv_s130 <- subset(sv_screen,sbp_cutoff==130 & abs(budget-.2)<1e-8)
 
 sv_has_importance <- file.exists("results/svm_permutation_importance.csv")
 
@@ -703,7 +648,6 @@ stopifnot(
   nrow(sv_oof)==2899L,
   !anyDuplicated(sv_oof$SEQN),
   nrow(sv_thr)==4L,
-  nrow(sv_screen)==6L,
   isTRUE(all.equal(
     rp_loss(sv_oof$hypertension,sv_oof$p),
     sv_best$log_loss
@@ -717,32 +661,17 @@ stopifnot(
 
 ## Model specification and tuning
 
-The SVM constructs a classification boundary by maximising the margin between classes while allowing some classification errors. Observations that determine the boundary are referred to as support vectors.
+The SVM separates the two classes by a boundary that maximises the margin between them while allowing some errors; the observations that define the boundary are the support vectors. We use `e1071::svm()` with soft-margin classification and probability estimates. Categorical predictors enter through the formula's design matrix, and scaling is estimated within each training fold to prevent leakage.
 
-We use `e1071::svm()` with soft-margin classification and probability estimation enabled. Categorical predictors are represented through the formula-based design matrix, while scaling is estimated within each training fold to prevent information leakage.
-
-Two kernel specifications are investigated:
-
-- The linear kernel provides a simpler classification boundary.
-- The radial basis function (RBF) kernel allows nonlinear relationships and interactions.
-
-The radial kernel measures similarity between observations:
+We compare a linear kernel with the radial basis function (RBF) kernel
 
 $$
-K(x_i,x_j)=\exp(-\gamma\|x_i-x_j\|^2).
+K(x_i,x_j)=\exp(-\gamma\|x_i-x_j\|^2),
 $$
 
-The cost parameter $C$ controls the penalty for margin violations. Smaller values generally imply stronger regularisation, whereas larger values permit a closer fit to the training observations.
+which allows nonlinear relationships and interactions. The cost $C$ penalises margin violations (smaller values mean stronger regularisation), and $\gamma$ sets how quickly similarity decays with distance (larger values give more local, more complex boundaries).
 
-The parameter $\gamma$ controls how rapidly similarity decreases with distance. Small values produce broader, smoother relationships, while large values allow more local and potentially more complex classification boundaries.
-
-The initial search evaluates cost values of 0.1, 1 and 10 for both kernels, with gamma values of 0.01, 0.1 and 1 for the RBF kernel.
-
-Boundary optima motivate extending the linear cost search to 0.001, 0.01, 0.03, 0.05 and 0.3 and refining the radial search using costs of 1, 3, 10, 30 and 100 and gamma values of 0.001, 0.003, 0.01 and 0.03.
-
-After removing duplicates, `r nrow(sv_all)` distinct configurations are evaluated. The random seed is reset to 2026 for each configuration. Selection minimises pooled out-of-fold (OOF) log loss.
-
-Log loss is preferred because the application requires probability-based prioritisation rather than only binary class predictions. The classification threshold is subsequently selected using Youden's J statistic.
+The initial grid (cost 0.1, 1 and 10; gamma 0.01, 0.1 and 1) placed both optima at its edge. We therefore extended the linear cost search down to 0.001 and refined the radial search around its optimum (cost 1 to 100, gamma 0.001 to 0.03). In total, `r nrow(sv_all)` distinct configurations are evaluated, with the seed reset to 2026 for each. Selection minimises pooled OOF log loss, because the screening application ranks people by probability; the classification threshold is then set by Youden's J.
 
 ## Cross-validation results
 
@@ -761,23 +690,11 @@ kt(data.frame(
 caption="Cross-validated performance of the main SVM configurations.")
 ```
 
-### Linear kernel
-
-```{r svm-final-linear-tuning, out.width="65%", fig.pos="!htb", fig.cap="Linear SVM cost optimisation. The outlined point indicates the selected linear configuration."}
-show_fig("fig_svm_linear_tuning.png")
-```
-
-The initial linear search identifies a boundary optimum at cost 0.1. Extending the search towards smaller costs identifies a better configuration at cost `r sv_linear$cost`.
-
-This indicates that stronger regularisation improves predictive performance within the investigated linear configurations. However, the improvement is modest, suggesting that further adjustment of the linear cost parameter is unlikely to provide substantial gains within this range.
-
-### Radial kernel
-
-```{r svm-final-radial-tuning, out.width="70%", fig.pos="!htb", fig.cap="Radial SVM tuning. Blank cells were not evaluated; the outlined cell is the selected configuration."}
+```{r svm-final-radial-tuning, out.width="62%", fig.pos="!htb", fig.cap="Radial SVM tuning. Blank cells were not evaluated; the outlined cell is the selected configuration."}
 show_fig("fig_svm_radial_tuning.png")
 ```
 
-The selected radial configuration uses cost `r sv_best$cost` and gamma `r sv_best$gamma`.
+Extending the linear search to smaller costs improves the linear SVM only slightly (best cost `r sv_linear$cost`). The selected radial configuration uses cost `r sv_best$cost` and gamma `r sv_best$gamma`.
 
 Relative to the best linear model, OOF log loss decreases from `r rp_fmt(sv_linear$log_loss)` to `r rp_fmt(sv_best$log_loss)`, representing an improvement of approximately `r rp_pct(1-sv_best$log_loss/sv_linear$log_loss)`.
 
@@ -795,48 +712,13 @@ These findings suggest that highly complex classification boundaries are not req
 
 ## Predictive performance and probability calibration
 
-The selected SVM achieves an OOF ROC-AUC of `r rp_fmt(sv_best$auc)`, log loss of `r rp_fmt(sv_best$log_loss)` and Brier score of `r rp_fmt(sv_best$brier)`.
+The selected SVM achieves an OOF AUC of `r rp_fmt(sv_best$auc)`, log loss of `r rp_fmt(sv_best$log_loss)` and Brier score of `r rp_fmt(sv_best$brier)`.
 
 The AUC indicates that a randomly selected participant with a reported diagnosis receives a higher score than one without a diagnosis in approximately `r rp_pct(sv_best$auc,0)` of pairwise comparisons, counting ties as half a correct ranking.
 
-### Variability across validation folds
+Across the five folds, AUC ranges from `r rp_fmt(min(sv_folds$auc))` to `r rp_fmt(max(sv_folds$auc))` (SD `r rp_fmt(sd(sv_folds$auc))`; log loss SD `r rp_fmt(sd(sv_folds$log_loss))`). Because the folds share training rows and were used for selection, this spread is descriptive, not a test of significance. The selected configuration is refitted on all training rows and saved with its OOF predictions and threshold.
 
-```{r svm-final-fold-table}
-kt(sv_folds,digits=4,row.names=FALSE,
-   caption="Selected SVM performance across the five validation folds.")
-```
-
-Across the five folds, AUC ranges from `r rp_fmt(min(sv_folds$auc))` to `r rp_fmt(max(sv_folds$auc))`, with a standard deviation of `r rp_fmt(sd(sv_folds$auc))`.
-
-The standard deviation of fold-level log loss is `r rp_fmt(sd(sv_folds$log_loss))`.
-
-The results indicate reasonably consistent predictive performance across the predefined validation subsets. Nevertheless, the folds share training observations and were used during model selection. Their variability therefore does not establish statistical significance or independent test performance.
-
-The selected configuration is refitted on all training observations and saved together with its OOF predictions and classification threshold.
-
-### Probability calibration
-
-Discrimination describes how well a model ranks individuals, whereas calibration describes whether predicted probabilities agree with observed outcome frequencies.
-
-A model may discriminate well while systematically overestimating or underestimating probabilities.
-
-```{r svm-final-calibration, fig.width=5, fig.height=3.4, out.width="60%", fig.pos="!htb", fig.cap="OOF calibration of SVM diagnosis probabilities. Point size shows participants per probability interval."}
-rp_cal_plot(sv_cal,"#E69F00","SVM")
-```
-
-The mean predicted probability is `r rp_pct(mean(sv_oof$p),2)`, compared with an observed diagnosis proportion of `r rp_pct(mean(sv_oof$hypertension),2)`.
-
-The overall difference is only `r rp_fmt(100*(mean(sv_oof$p)-mean(sv_oof$hypertension)),2)` percentage points.
-
-The sample-weighted mean absolute discrepancy between predicted and observed proportions across the probability bins is `r rp_fmt(100*rp_ece(sv_cal),2)` percentage points.
-
-The calibration curve shows reasonably close agreement overall. Nevertheless, probabilities are slightly underestimated in some intermediate ranges and overestimated in others, particularly around the higher probability intervals.
-
-The highest probability interval contains relatively few observations, so its apparent agreement should not be overinterpreted.
-
-For the screening application, ranking quality is particularly important because invitations are allocated according to a fixed budget. Calibration becomes important when predicted probabilities are interpreted as absolute probabilities of the reported diagnosis.
-
-The calibration results remain descriptive because the OOF predictions were also used for model selection. No additional recalibration is performed.
+The OOF probabilities are well calibrated on average: the mean predicted probability is `r rp_pct(mean(sv_oof$p),2)`, against `r rp_pct(mean(sv_oof$hypertension),2)` observed, and the sample-weighted mean absolute deviation across ten probability bins is `r rp_fmt(100*rp_ece(sv_cal),2)` percentage points; probabilities are slightly too low in some intermediate bins and slightly too high in the upper ones, where few participants fall. No recalibration is applied; Section 9 compares the calibration of all models on the test rows.
 
 ## Model interpretation
 
@@ -848,17 +730,20 @@ All remaining predictors are fixed at their training medians or most frequent ca
 
 ### Age and sex
 
-```{r svm-final-age, out.width="60%", fig.pos="!htb", fig.cap="Conditional SVM diagnosis probabilities by age and sex for otherwise fixed participant profiles."}
-show_fig("fig_svm_age_sex.png")
+```{r svm-final-age-bmi, out.width="48%", fig.show="hold", fig.pos="!htb", fig.cap="Conditional SVM profiles for age (left) and BMI (right), by sex, other predictors at training medians or most common categories."}
+knitr::include_graphics(file.path(
+  "results/figures/report",
+  c("fig_svm_age_sex.png","fig_svm_bmi_sex.png")
+))
 ```
 
 Between ages 30 and 70, the predicted probability increases from `r rp_pct(rp_prob(sv_age,"age",30,"Male"))` to `r rp_pct(rp_prob(sv_age,"age",70,"Male"))` for men and from `r rp_pct(rp_prob(sv_age,"age",30,"Female"))` to `r rp_pct(rp_prob(sv_age,"age",70,"Female"))` for women.
 
 This corresponds to increases of approximately `r rp_fmt(100*(rp_prob(sv_age,"age",70,"Male")-rp_prob(sv_age,"age",30,"Male")),1)` and `r rp_fmt(100*(rp_prob(sv_age,"age",70,"Female")-rp_prob(sv_age,"age",30,"Female")),1)` percentage points, respectively.
 
-The increase becomes steeper towards middle and older age. For example, the predicted male probability increases by approximately 14 percentage points between ages 30 and 50, but by approximately 25 percentage points between ages 50 and 70.
+The increase becomes steeper towards middle and older age: the predicted male probability rises by `r rp_fmt(100*(rp_prob(sv_age,"age",50,"Male")-rp_prob(sv_age,"age",30,"Male")),1)` percentage points between ages 30 and 50, but by `r rp_fmt(100*(rp_prob(sv_age,"age",70,"Male")-rp_prob(sv_age,"age",50,"Male")),1)` between ages 50 and 70.
 
-Men have slightly higher predicted probabilities at younger ages, whereas women gradually overtake men around age 50.
+Men have slightly higher predicted probabilities at younger ages, whereas women overtake men from age `r rp_cross(sv_age)`.
 
 At age 80, the predicted probabilities reach `r rp_pct(rp_prob(sv_age,"age",80,"Male"))` and `r rp_pct(rp_prob(sv_age,"age",80,"Female"))` for men and women, respectively.
 
@@ -870,27 +755,23 @@ Age is top-coded at 80 in NHANES, and the profiles should not be extrapolated be
 
 ### BMI and sex
 
-```{r svm-final-bmi, out.width="60%", fig.pos="!htb", fig.cap="Conditional SVM diagnosis probabilities by BMI and sex, other predictors at typical training values."}
-show_fig("fig_svm_bmi_sex.png")
-```
-
 Increasing BMI from 25 to 40 kg/m$^2$ raises the predicted probability from `r rp_pct(rp_prob(sv_bmi,"bmi",25,"Male"))` to `r rp_pct(rp_prob(sv_bmi,"bmi",40,"Male"))` for men and from `r rp_pct(rp_prob(sv_bmi,"bmi",25,"Female"))` to `r rp_pct(rp_prob(sv_bmi,"bmi",40,"Female"))` for women.
 
 The corresponding increases are `r rp_fmt(100*(rp_prob(sv_bmi,"bmi",40,"Male")-rp_prob(sv_bmi,"bmi",25,"Male")),1)` and `r rp_fmt(100*(rp_prob(sv_bmi,"bmi",40,"Female")-rp_prob(sv_bmi,"bmi",25,"Female")),1)` percentage points.
 
 The relationship is approximately linear over much of the investigated range, with some flattening towards higher BMI values.
 
-The male profile increases more strongly than the female profile. However, the differences between these profiles are smaller than the overall association with BMI.
+The male profile rises more steeply, so the two curves cross: at BMI 25, women have the slightly higher probability (`r rp_pct(rp_prob(sv_bmi,"bmi",25,"Female"))` against `r rp_pct(rp_prob(sv_bmi,"bmi",25,"Male"))`), at BMI 40 men do. These sex differences are small compared with the overall association with BMI.
 
 This is an important characteristic of flexible models: using a nonlinear kernel does not require every learned relationship to be strongly nonlinear. The fitted function can also represent relatively simple patterns when supported by the data.
 
 The positive association with BMI is consistent with the exploratory analysis.
 
-Both the age and BMI profiles describe conditional model predictions. They do not measure causal effects, population-average risks or global predictor importance. No uncertainty intervals were estimated.
+These profiles, like those of the NN below, describe conditional model predictions for one typical profile. They do not measure causal effects, population-average risks or global predictor importance, and no uncertainty intervals were estimated (Section 11).
 
 ### Predictive variable importance
 
-```{r svm-final-importance, eval=sv_has_importance, fig.width=6, fig.height=3, out.width="65%", fig.pos="!htb", fig.cap="Held-out SVM permutation importance. Whiskers: one SD across five permutations."}
+```{r svm-final-importance, eval=sv_has_importance, fig.width=6, fig.height=2.6, out.width="60%", fig.pos="!htb", fig.cap="Held-out SVM permutation importance. Whiskers: one SD across five permutations."}
 ggplot(sv_imp,aes(importance,reorder(variable,importance))) +
   geom_col(fill="#E69F00") +
   geom_errorbar(
@@ -938,9 +819,7 @@ The support-vector proportion is not an accuracy measure or direct evidence of o
 
 From an implementation perspective, each radial SVM prediction requires kernel evaluations against the retained support vectors. This increases storage and computational requirements, although these requirements remain manageable for the present dataset.
 
-## Classification thresholds and screening utility
-
-### Classification of reported diagnosis
+## Classification thresholds
 
 ```{r svm-final-threshold-table}
 rp_threshold_table(sv_thr)
@@ -962,69 +841,15 @@ Youden's J provides a statistical balance between sensitivity and specificity, b
 
 Importantly, these classifications concern reported diagnosis, not current measured hypertension.
 
-### Screening utility and customer gains
+For screening, no threshold is needed: adults without a diagnosis are ranked by predicted probability and the top of the list is invited. Section 9 evaluates this ranking against the age rule on the pooled training and test rows.
 
-The screening analysis addresses a different practical objective: identifying participants without a reported diagnosis who nevertheless have elevated measured SBP.
+## Final evaluation
 
-The `r sv_s20$eligible` eligible participants are ranked according to their OOF predicted probabilities.
-
-Measured SBP is excluded from the classification predictors and used only to evaluate the screening strategy.
-
-The invitation budget is independent of the previously selected classification threshold.
-
-```{r svm-final-screening-table}
-rp_screen_table(sv_screen)
-```
-
-```{r svm-final-screening-coverage, fig.width=6, fig.height=3.2, out.width="70%", fig.pos="!htb", fig.cap="SVM-guided screening coverage relative to expected random selection."}
-rp_screen_plot(sv_screen,"#E69F00","SVM")
-```
-
-At an SBP cutoff of 140 mmHg, `r sv_s20$elevated_total` eligible participants have elevated measured SBP, corresponding to `r rp_pct(sv_s20$yield_random)`.
-
-With a 20% invitation budget, SVM-guided prioritisation identifies `r sv_s20$found_targeted` participants with elevated SBP among `r sv_s20$invitations` invitations, compared with `r rp_fmt(sv_s20$expected_random,1)` expected under random selection.
-
-The screening yield increases from `r rp_pct(sv_s20$yield_random)` to `r rp_pct(sv_s20$yield_targeted)`, equivalent to an improvement of `r rp_fmt(sv_s20$yield_gain_pp,1)` percentage points and a screening lift of `r rp_fmt(sv_s20$lift,2)`.
-
-The results also illustrate the distinction between screening efficiency and coverage.
-
-At 140 mmHg, the first 180 invitations identify 50 participants with elevated SBP. The following 180 identify another 45, while the final 180 identify another 26.
-
-Increasing the invitation budget therefore reaches more eligible participants with elevated SBP, but the additional yield per invitation decreases across these budget increments.
-
-The customer must consequently balance the available screening capacity against the desired coverage.
-
-The alternative SBP cutoff of 130 mmHg produces higher absolute yields because more eligible participants meet the evaluation criterion. At a 20% invitation budget, the lift remains `r rp_fmt(sv_s130$lift,2)`.
-
-The SVM exceeds expected random selection in all six investigated scenarios. This suggests potential value from predictive prioritisation across different screening capacities and evaluation thresholds.
-
-## Final evaluation and customer implications
-
-The SVM demonstrates that nonlinear classification provides additional predictive information within the investigated SVM family.
-
-The selected radial kernel captures age-dependent sex differences and positive associations with BMI without explicitly specifying nonlinear transformations or interaction terms.
-
-However, the modest improvement obtained through extensive hyperparameter refinement indicates that increasingly complex classification boundaries do not necessarily provide substantial additional predictive value.
-
-From the customer's perspective, the principal benefit is improved screening efficiency.
-
-At a fixed invitation budget of 20%, SVM-guided prioritisation identifies approximately `r round(sv_s20$extra_found)` additional individuals with elevated measured SBP compared with expected random selection.
-
-Only one fifth of eligible participants are invited, yet `r rp_pct(sv_s20$share_elevated_found)` of all eligible participants with elevated SBP are reached.
-
-Nevertheless, the model predicts a previous reported diagnosis rather than currently undiagnosed hypertension. Its probability estimates should therefore be interpreted as prioritisation scores in the screening application.
-
-The observed customer gains represent a retrospective, unweighted complete-case simulation and assume that invited participants attend screening and that the required predictors are available beforehand.
-
-The collection of BMI and laboratory cholesterol may involve additional costs, potentially reducing the operational benefit.
-
-Elevated SBP at one examination does not establish a clinical hypertension diagnosis.
-
-The results support further evaluation of the SVM as a screening prioritisation strategy. Its added value relative to alternative models and simpler strategies is assessed in the final model-comparison chapter.
+The radial SVM adds modest predictive information over the linear kernel and captures the age-dependent sex contrast and the BMI association without specified terms. Extensive tuning brought little, so complex boundaries are not needed with these predictors. Section 8.6 compares its profiles with those of the GLM, Section 9 tests whether it improves screening over simpler strategies, and Section 11 lists the limitations shared by all models.
 
 # Neural network (NN)
 
-The NN investigates whether flexible nonlinear relationships and interactions improve the prediction of self-reported hypertension diagnosis. All 12 original predictors, 2,899 training observations and five predefined cross-validation folds are retained.
+The NN investigates whether flexible nonlinear relationships and interactions improve the prediction of self-reported hypertension diagnosis. All 12 original predictors, 2,899 training observations and five predefined CV folds are retained.
 
 ```{r nn-final-load, include=FALSE}
 stopifnot(file.exists("results/nn_complete.txt"))
@@ -1038,7 +863,6 @@ nn_imp <- rp_read("nn_permutation_importance.csv")
 nn_age <- rp_read("effects_nn_age_sex.csv")
 nn_bmi <- rp_read("effects_nn_bmi_sex.csv")
 nn_thr <- rp_read("nn_threshold_comparison.csv")
-nn_screen <- subset(rp_read("nn_screening_yield.csv"),model=="NN")
 nn_oof <- rp_read("oof_nn.csv")
 nn_model <- readRDS("results/models/nn.rds")
 
@@ -1049,11 +873,7 @@ nn_cal <- rp_calibration(nn_oof)
 
 nn_cm <- subset(nn_thr,strategy=="Youden")
 nn_fixed <- subset(nn_thr,strategy=="Fixed 0.50")
-nn_s80 <- subset(nn_thr,strategy=="Sensitivity >= 80%")
 nn_s90 <- subset(nn_thr,strategy=="Sensitivity >= 90%")
-
-nn_s20 <- subset(nn_screen,sbp_cutoff==140 & abs(budget-.2)<1e-8)
-nn_s130 <- subset(nn_screen,sbp_cutoff==130 & abs(budget-.2)<1e-8)
 
 nn_selected_runs <- subset(nn_runs,
                            size==nn_best$size &
@@ -1067,7 +887,6 @@ stopifnot(
   nrow(nn_width)==4L,
   nrow(nn_folds)==5L,
   nrow(nn_thr)==4L,
-  nrow(nn_screen)==6L,
   nrow(nn_oof)==2899L,
   !anyDuplicated(nn_oof$SEQN),
   all(nn_cv$nonconverged==0L),
@@ -1164,6 +983,26 @@ nn_race_gap <- function(s) {
 
 nn_change <- function(d,v,a,b,s)
   100*(rp_prob(d,v,b,s)-rp_prob(d,v,a,s))
+
+nn_w <- function(h) nn_width[nn_width$size==h,]
+nn_imp_of <- function(v) nn_imp$importance[nn_imp$variable==v]
+
+# Profiles of all four classifiers for the same typical adult (script 11_NN.R)
+pc_all <- rp_read("nn_profile_comparison.csv")
+stopifnot(all(c("GLM","GAM","SVM","NN") %in% pc_all$model))
+pc_age <- subset(pc_all,variable=="Age (years)")
+pc_bmi <- subset(pc_all,variable!="Age (years)")
+pc_cross <- function(m) {
+  d <- subset(pc_age,model==m)
+  names(d)[names(d)=="value"] <- "age"
+  rp_cross(d)
+}
+# Largest absolute gap (percentage points) to the GLM over all ages or BMI values, both sexes
+pc_gap <- function(d,m) {
+  w <- merge(subset(d,model==m),subset(d,model=="GLM"),
+             by=c("sex","value"),suffixes=c("","_glm"))
+  100*max(abs(w$probability-w$probability_glm))
+}
 ```
 
 ## Model specification and tuning
@@ -1190,7 +1029,7 @@ We evaluate 1, 2, 3 and 5 hidden neurons combined with decay values of 0, 0.001,
 d <- nn_width[,c("size","decay","n_weights","auc","log_loss","brier")]
 
 names(d) <- c("Hidden neurons","Decay","Parameters",
-              "ROC-AUC","Log loss","Brier")
+              "AUC","Log loss","Brier")
 
 kt(d,digits=4,row.names=FALSE,
    caption="Best regularisation setting for each network width.")
@@ -1198,9 +1037,9 @@ kt(d,digits=4,row.names=FALSE,
 
 The selected architecture is **27--3--1**, with weight decay `r nn_best$decay` and `r nn_best$n_weights` trainable parameters per network, corresponding to `r nn_best$n_weights*nn_best$n_restarts` parameters across the ensemble.
 
-Increasing width from one to three hidden neurons reduces OOF log loss by approximately `r rp_pct(1-nn_best$log_loss/nn_width$log_loss[nn_width$size==1])`. Five neurons require 66% more parameters while providing virtually identical predictive performance. The three-neuron architecture therefore represents a parsimonious choice within the investigated grid, rather than a statistically demonstrated superior architecture.
+Increasing width from one to three hidden neurons reduces OOF log loss by approximately `r rp_pct(1-nn_best$log_loss/nn_width$log_loss[nn_width$size==1])`. Five neurons require `r rp_pct(nn_w(5)$n_weights/nn_w(3)$n_weights-1,0)` more parameters while providing virtually identical predictive performance. The three-neuron architecture therefore represents a parsimonious choice within the investigated grid, rather than a statistically demonstrated superior architecture.
 
-The optimal decay increases from 0.01 for one neuron to 1 for three and five neurons, suggesting that wider networks require stronger regularisation in this dataset.
+The optimal decay increases from `r nn_w(1)$decay` for one neuron to `r if (nn_w(3)$decay==nn_w(5)$decay) paste(nn_w(3)$decay,"for three and five neurons") else paste(nn_w(3)$decay,"for three and",nn_w(5)$decay,"for five neurons")`, suggesting that wider networks require stronger regularisation in this dataset.
 
 ### Regularisation, overfitting and optimisation stability
 
@@ -1220,21 +1059,13 @@ For the selected architecture, individual restart losses range from `r rp_fmt(mi
 
 ## Predictive performance and probability calibration
 
-The selected NN achieves an OOF ROC-AUC of `r rp_fmt(nn_best$auc)`, log loss of `r rp_fmt(nn_best$log_loss)` and Brier score of `r rp_fmt(nn_best$brier)`. An AUC of approximately 0.80 indicates useful discrimination between participants with and without a reported diagnosis, although substantial overlap remains.
+The selected NN achieves an OOF AUC of `r rp_fmt(nn_best$auc)`, log loss of `r rp_fmt(nn_best$log_loss)` and Brier score of `r rp_fmt(nn_best$brier)`. An AUC of about `r rp_fmt(nn_best$auc,2)` indicates useful discrimination between participants with and without a reported diagnosis, although substantial overlap remains.
 
 A prevalence-only reference, estimated separately within each CV training fold, achieves log loss `r rp_fmt(nn_null_loss)` and Brier score `r rp_fmt(nn_null_brier)`. The NN reduces these losses by `r rp_pct(1-nn_best$log_loss/nn_null_loss)` and `r rp_pct(1-nn_best$brier/nn_null_brier)`, respectively, demonstrating substantial predictive information beyond prevalence alone.
 
-Across the five validation folds, AUC ranges from `r rp_fmt(min(nn_folds$auc))` to `r rp_fmt(max(nn_folds$auc))`, and log loss from `r rp_fmt(min(nn_folds$log_loss))` to `r rp_fmt(max(nn_folds$log_loss))`. These results remain descriptive because the folds overlap in their training observations and were used for model selection. The selected ensemble is refitted on all training observations and saved for the independent test evaluation.
+Across the five validation folds, AUC ranges from `r rp_fmt(min(nn_folds$auc))` to `r rp_fmt(max(nn_folds$auc))`, and log loss from `r rp_fmt(min(nn_folds$log_loss))` to `r rp_fmt(max(nn_folds$log_loss))`; as for the SVM, this spread is descriptive. The selected ensemble is refitted on all training observations and saved for the independent test evaluation.
 
-```{r nn-final-calibration, fig.width=5, fig.height=3.4, out.width="60%", fig.pos="!htbp", fig.cap="OOF calibration of NN diagnosis probabilities. Point size shows participants per probability interval."}
-rp_cal_plot(nn_cal,"#CC79A7","NN")
-```
-
-The mean predicted probability is `r rp_pct(mean(nn_oof$p),2)`, compared with an observed diagnosis proportion of `r rp_pct(mean(nn_oof$hypertension),2)`. The sample-weighted mean absolute discrepancy across probability bins is `r rp_fmt(100*rp_ece(nn_cal),2)` percentage points.
-
-The reliability diagram indicates relatively close agreement between predicted and observed probabilities, although individual intervals deviate from the diagonal. The highest probability bins contain fewer observations and should be interpreted cautiously. The calibration error is descriptive and depends on the chosen binning.
-
-While discrimination is particularly relevant for ranking participants, calibration matters when probabilities are interpreted as absolute risks. Here, calibration concerns reported diagnosis, not currently undiagnosed hypertension. No additional recalibration is performed.
+The OOF probabilities are well calibrated on average: the mean predicted probability is `r rp_pct(mean(nn_oof$p),2)`, against `r rp_pct(mean(nn_oof$hypertension),2)` observed, and the sample-weighted mean absolute deviation across probability bins is `r rp_fmt(100*rp_ece(nn_cal),2)` percentage points, although individual bins deviate from the diagonal, most in the sparsely populated upper ones. No recalibration is applied; Section 9 compares the calibration of all models on the test rows.
 
 ## Model interpretation
 
@@ -1246,9 +1077,9 @@ Individual NN weights cannot be interpreted directly as adjusted odds ratios bec
 show_fig("fig_nn_importance.png")
 ```
 
-Each original predictor is shuffled five times within held-out validation folds and evaluated using the corresponding trained models. Categorical predictors are permuted before encoding to preserve valid indicator combinations.
+Permutation importance is computed as for the SVM; categorical predictors are permuted before encoding to preserve valid indicator combinations.
 
-Age dominates predictive importance, increasing log loss by `r rp_fmt(nn_imp$importance[nn_imp$variable=="age"])` when permuted, followed by BMI (`r rp_fmt(nn_imp$importance[nn_imp$variable=="bmi"])`), race/ethnicity (`r rp_fmt(nn_imp$importance[nn_imp$variable=="race"])`) and diabetes (`r rp_fmt(nn_imp$importance[nn_imp$variable=="diabetes"])`). Permuting age increases loss by approximately `r rp_pct(nn_imp$importance[nn_imp$variable=="age"]/nn_best$log_loss)`, about 4.5 times the increase associated with BMI.
+Age dominates predictive importance, increasing log loss by `r rp_fmt(nn_imp$importance[nn_imp$variable=="age"])` when permuted, followed by BMI (`r rp_fmt(nn_imp$importance[nn_imp$variable=="bmi"])`), race/ethnicity (`r rp_fmt(nn_imp$importance[nn_imp$variable=="race"])`) and diabetes (`r rp_fmt(nn_imp$importance[nn_imp$variable=="diabetes"])`). Permuting age increases loss by approximately `r rp_pct(nn_imp$importance[nn_imp$variable=="age"]/nn_best$log_loss)`, about `r rp_fmt(nn_imp_of("age")/nn_imp_of("bmi"),1)` times the increase associated with BMI.
 
 These results are consistent with the exploratory analysis, where age and BMI most clearly separated participants with and without a diagnosis. The relatively small global importance of sex does not contradict the age-dependent sex differences shown below: a predictor may influence particular profiles without having high average importance.
 
@@ -1265,7 +1096,7 @@ knitr::include_graphics(file.path(
 
 **Age.** Between ages 30 and 70, predicted diagnosis probability increases from `r rp_pct(rp_prob(nn_age,"age",30,"Male"))` to `r rp_pct(rp_prob(nn_age,"age",70,"Male"))` for men and from `r rp_pct(rp_prob(nn_age,"age",30,"Female"))` to `r rp_pct(rp_prob(nn_age,"age",70,"Female"))` for women.
 
-The male increase slows from `r rp_fmt(nn_change(nn_age,"age",30,50,"Male"),1)` percentage points between ages 30 and 50 to `r rp_fmt(nn_change(nn_age,"age",50,70,"Male"),1)` between ages 50 and 70, whereas the female increase remains approximately constant over these intervals. Men initially have higher predicted probabilities, but women overtake them around age 60.
+The male increase slows from `r rp_fmt(nn_change(nn_age,"age",30,50,"Male"),1)` percentage points between ages 30 and 50 to `r rp_fmt(nn_change(nn_age,"age",50,70,"Male"),1)` between ages 50 and 70, whereas the female increase remains approximately constant over these intervals. Men initially have higher predicted probabilities, but women overtake them from age `r rp_cross(nn_age)`.
 
 The crossing curves demonstrate an age-dependent sex contrast that cannot be represented by a constant sex shift in log odds. This is consistent with the exploratory analysis and illustrates how the NN captures interactions without explicitly specifying product terms.
 
@@ -1333,11 +1164,9 @@ The direction of these contrasts is consistent with the unadjusted group differe
 
 These associations may reflect social conditions, healthcare access, environmental exposures or diagnosis practices rather than biological differences. Because predicted probabilities determine screening priorities, the learned contrasts could influence the allocation of invitations. Subgroup invitation rates and detection performance would therefore require separate assessment before operational use.
 
-All prediction profiles describe conditional model associations, not causal effects or population-average risks. Some combinations may be uncommon in the training data, and uncertainty intervals were not estimated. The precise curve shapes and crossing points should consequently remain descriptive.
+As for the SVM, these profiles are conditional associations without uncertainty intervals, and some combinations are rare in the training data, so curve shapes and crossing points remain descriptive.
 
-## Classification thresholds and screening utility
-
-### Classification of reported diagnosis
+## Classification thresholds
 
 ```{r nn-final-threshold-table}
 rp_threshold_table(nn_thr)
@@ -1349,32 +1178,17 @@ Compared with a fixed threshold of 0.50, the selected threshold identifies `r nn
 
 Targeting at least 90% sensitivity reduces false negatives to `r nn_s90$fn`, but increases false positives to `r nn_s90$fp` and classifies `r rp_pct(nn_s90$flagged_share)` of training observations as positive. Youden's J balances sensitivity and specificity without explicitly incorporating costs or screening capacity. All classifications refer to reported diagnosis rather than clinical diagnostic errors.
 
-### Screening utility
+As for the SVM, screening uses the ranking and needs no threshold; Section 9 evaluates it.
 
-The `r nn_s20$eligible` participants without a reported diagnosis are ranked by their OOF probabilities. Measured SBP is excluded from the predictors and used only to evaluate screening yield. Invitation budgets of 10%, 20% and 30% are independent of the classification threshold.
+## Comparison with the GLM and final evaluation
 
-```{r nn-final-screening-table}
-rp_screen_table(nn_screen)
+```{r nn-final-profile-comparison, out.width="68%", fig.pos="!htbp", fig.cap="Conditional profiles of the four classifiers by age and BMI, by sex, for the same typical adult (other predictors at training medians or most common categories)."}
+show_fig("fig_nn_profile_comparison.png")
 ```
 
-At an SBP cutoff of 140 mmHg, `r nn_s20$elevated_total` eligible participants have elevated measured SBP. With a 20% invitation budget, NN-guided prioritisation identifies `r nn_s20$found_targeted` of these participants among `r nn_s20$invitations` invitations, compared with `r rp_fmt(nn_s20$expected_random,1)` expected under random selection. Screening yield increases from `r rp_pct(nn_s20$yield_random)` to `r rp_pct(nn_s20$yield_targeted)`, corresponding to a lift of `r rp_fmt(nn_s20$lift,2)`.
+The flexible models were meant to find patterns that the GLM misses. For the same typical adult, their profiles have the same shapes as those of the selected GLM. The largest gaps to the GLM (over age `r rp_fmt(pc_gap(pc_age,"SVM"),1)` percentage points for the SVM and `r rp_fmt(pc_gap(pc_age,"NN"),1)` for the NN; over BMI `r rp_fmt(pc_gap(pc_bmi,"SVM"),1)` and `r rp_fmt(pc_gap(pc_bmi,"NN"),1)`) are shifts in level for this one profile, mainly lower SVM probabilities in middle age and at moderate BMI, not different patterns. All four classifiers learn that women overtake men with age (from age `r pc_cross("GLM")` in the GLM, `r pc_cross("GAM")` in the GAM, `r pc_cross("SVM")` in the SVM and `r pc_cross("NN")` in the NN), which the GLM captures with its single age-by-sex term. The growing diabetes contrast of the NN corresponds to the age-by-diabetes interaction, which was tested for the GLM by CV and not kept (Section 5). The flexible models therefore confirm the GLM's structure rather than add to it.
 
-At 140 mmHg, the first 180 invitations reach 50 participants with elevated SBP, followed by 38 and 34 additional findings in the subsequent budget increments. Increasing the budget therefore improves coverage but reduces the marginal yield per invitation.
-
-The alternative cutoff of 130 mmHg produces higher absolute yields because elevated SBP is more common under this definition. At a 20% budget, the lift remains `r rp_fmt(nn_s130$lift,2)`. NN-guided selection exceeds expected random selection across all six investigated scenarios.
-
-These results distinguish screening efficiency from coverage: a smaller budget can maximise findings per invitation, whereas a larger budget reaches more eligible participants with elevated SBP.
-
-## Final evaluation and customer implications
-
-A small regularised NN captures meaningful nonlinear relationships and age-dependent sex differences. Regularisation is essential for controlling overfitting, while permutation importance identifies age, BMI, race/ethnicity and diabetes as the principal predictive contributors. The model therefore provides both useful predictive performance and insight into the observed diagnosis patterns.
-
-For the customer, NN-guided prioritisation could identify approximately `r round(nn_s20$extra_found)` additional participants with elevated measured SBP at a fixed 20% invitation budget, increasing screening yield by `r rp_fmt(nn_s20$yield_gain_pp,1)` percentage points. This reaches `r rp_pct(nn_s20$share_elevated_found)` of eligible participants with elevated SBP, although `r nn_s20$elevated_total-nn_s20$found_targeted` remain outside the invitation group.
-
-However, the network predicts reported diagnosis rather than currently undiagnosed hypertension. The estimated gains represent a retrospective, unweighted complete-case simulation and assume full screening attendance and prior availability of the predictors. Collecting BMI and laboratory cholesterol may introduce additional costs, and subgroup fairness has not been established. Elevated SBP at one examination is not a confirmed clinical diagnosis.
-
-The results justify further evaluation of the NN as a screening prioritisation strategy. Its additional value relative to alternative models and simpler strategies is assessed in the final model-comparison chapter using the independent test dataset.
-
+A small regularised NN captures nonlinear relationships and the age-dependent sex contrast; regularisation is essential against overfitting, and age, BMI, race/ethnicity and diabetes drive its predictions. Section 9 tests whether this improves screening over simpler strategies, and Section 11 lists the limitations shared by all models.
 
 
 # Recommendation for the screening programme
@@ -1603,3 +1417,6 @@ LLMs were used to support structuring, drafting, language refinement and methodo
 # References {-}
 
 Fryar CD, Kit B, Carroll MD, Afful J. *Hypertension prevalence, awareness, treatment, and control among adults age 18 and older: United States, August 2021–August 2023.* NCHS Data Brief No. 511. Hyattsville, MD: National Center for Health Statistics; 2024. https://doi.org/10.15620/cdc/164016
+
+Meister D. *Artificial neural networks* [lecture slides]. Applied Machine Learning and Predictive Modelling 1, HS26, 22 October; 2026.
+
