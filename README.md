@@ -6,8 +6,8 @@ Authors: Michele Mogos, Esteban Pena.
 
 
 ## Context
-A county health department can invite only part of its adults for a free blood-pressure
-screening. Using NHANES 2017 to 2018 (3,624 adults aged 20 and over, 12 predictors), we fit a
+A county health department can invite only part of its adults for a free screening. 
+Using NHANES 2017 to 2018 (3,624 adults aged 20 and over, 12 predictors), we fit a
 linear model for measured systolic blood pressure and four classifiers (binomial GLM, GAM, SVM,
 neural network) for a self-reported hypertension diagnosis. We then test whether any model ranks
 undiagnosed adults for invitation better than simply inviting the oldest first.
