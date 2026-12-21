@@ -2,7 +2,7 @@
 
 Group work for Applied Machine Learning and Predictive Modelling 1 (MPM02), HS26, HSLU.
 Authors: Michele Mogos, Esteban Pena.
-The group has two members because a third member left the programme before the project work started; the lecturer was informed by email on 23.11.2026.
+
 
 ## Context
 A county health department can invite only part of its adults for a free blood-pressure
