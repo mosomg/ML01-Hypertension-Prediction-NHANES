@@ -284,7 +284,7 @@ Income ratio and sleep carry almost no unadjusted signal. Only cholesterol shows
 
 ## Categorical predictors
 
-```{r fig-prev, fig.cap="Share with diagnosed hypertension by group, with 95% confidence intervals.", out.width="55%"}
+```{r fig-prev, fig.cap="Share with diagnosed hypertension by group, with 95% confidence intervals.", out.width="70%"}
 show_fig("fig_prevalence_by_group.png")
 ```
 
@@ -308,10 +308,14 @@ Waist circumference and BMI correlate at 0.91. Using both would make the coeffic
 
 \needspace{18\baselineskip}
 
+\clearpage
+
 ## Summary of the sample
 
 ```{r table1}
-show_table("results/table1.csv", long = TRUE, caption = "Characteristics of the training rows by hypertension status. Mean (SD) or number (percent).")
+t1 <- read.csv("results/table1.csv", check.names = FALSE)
+t1[[1]][duplicated(t1[[1]])] <- ""
+kt(t1, long = TRUE, caption = "Characteristics of the training rows by hypertension status. Mean (SD) or number (percent).")
 ```
 
 ## What the exploration decided
@@ -331,11 +335,11 @@ kt(relabel(lm_resp), digits = 3,
    caption = "Residuals of the linear model on the original and log scale (training rows; closer to 0 is better).")
 ```
 
-```{r lm-qq, out.width="60%", fig.cap="QQ plot of the standardized residuals on the original and the log scale."}
+```{r lm-qq, out.width="72%", fig.cap="QQ plot of the standardized residuals on the original and the log scale."}
 show_fig("fig_lm_residual_qq.png")
 ```
 
-```{r lm-fitted, out.width="60%", fig.cap="Standardized residuals against fitted values on the original and the log scale."}
+```{r lm-fitted, out.width="72%", fig.cap="Standardized residuals against fitted values on the original and the log scale."}
 show_fig("fig_lm_residual_fitted.png")
 ```
 
@@ -408,10 +412,18 @@ show_fig("fig_lm_age_sex.png")
 For a typical adult, the model predicts an SBP of `r mm(gv("sbp_30", "Male"))` mmHg for a man aged 30 and `r mm(gv("sbp_70", "Male"))` mmHg at 70, about `r d1(gv("sbp_per_decade", "Male"))` mmHg more per decade. For women the rise is steeper, from `r mm(gv("sbp_30", "Female"))` to `r mm(gv("sbp_70", "Female"))` mmHg, about `r d1(gv("sbp_per_decade", "Female"))` mmHg per decade. Women start about `r mm(gv("sbp_30", "Male") - gv("sbp_30", "Female"))` mmHg lower and `r if (gv("sbp_70", "Female") > gv("sbp_70", "Male")) paste0("overtake men from about age ", cross_age("LM")) else "stay lower at all ages"`. The narrow bands show that this selected age-by-sex interaction is well estimated. For the other predictors we read the base model, where each has a single coefficient.
 
 ```{r lm-coef}
+options(knitr.kable.NA = "-")
+nice_term <- function(x) {
+  x <- sub("^(sex|race|education|smoking|alcohol|diabetes)(.+)$", "\\1: \\2", x)
+  map <- c(age = "age (years)", bmi = "BMI", income_ratio = "income ratio",
+           vigorous_days = "vigorous days")
+  hit <- x %in% names(map); x[hit] <- map[x[hit]]
+  x
+}
 lm_coef <- read.csv("results/coef_lm_base.csv")
-options (knitr.kable.NA="-")
 lm_coef$p_value <- fmt_p(lm_coef$p_value)
-kt(lm_coef, digits = c(0, 4, 4, 4, 0, 2), long = TRUE,
+lm_show <- lm_coef; lm_show$term <- nice_term(lm_show$term)
+kt(lm_show, digits = c(0, 4, 4, 4, 0, 2), long = TRUE,
    col.names = c("Term", "Estimate (log scale)", "CI low", "CI high", "p-value", "% change"),
    caption = "Base linear model. The last column is the percentage change in SBP.")
 ```
@@ -450,7 +462,8 @@ As for the linear model, we read the other predictors from the base model, where
 ```{r glm-coef}
 glm_coef <- read.csv("results/coef_glm_base.csv")
 glm_coef$p_value <- fmt_p(glm_coef$p_value)
-kt(glm_coef, digits = c(0, 3, 3, 3, 3, 0), long = TRUE,
+glm_show <- glm_coef; glm_show$term <- nice_term(glm_show$term)
+kt(glm_show, digits = c(0, 3, 3, 3, 3, 0), long = TRUE,
    col.names = c("Term", "Log odds", "Odds ratio", "CI low", "CI high", "p-value"),
    caption = "Base logistic model: odds ratios with 95% confidence intervals.")
 ```
@@ -521,7 +534,7 @@ kt(sm_tab, digits = 2,
    caption = "Smooth terms of the GAM. Effective df 1 is a straight line; near 0, the term is shrunk out.")
 ```
 
-```{r gam-fig, fig.pos="!htb", out.width="70%", fig.cap="Estimated smooth effects in the GAM on the log-odds scale, with approximate 95% confidence bands. Age and BMI matter; cholesterol and sleep are flat."}
+```{r gam-fig, fig.pos="!htb", out.width="85%", fig.cap="Estimated smooth effects in the GAM on the log-odds scale, with approximate 95% confidence bands. Age and BMI matter; cholesterol and sleep are flat."}
 show_fig("fig_gam_smooths.png")
 ```
 
@@ -535,7 +548,7 @@ The parametric terms agree with the GLM. Diabetes has the largest effect (odds r
 ```{r gam-par-table}
 par_tab <- gam_par[gam_par$term != "(Intercept)", ]
 par_tab <- data.frame(
-  Term = sub("^(sex|race|education|smoking|alcohol|diabetes)(.+)$", "\\1: \\2", par_tab$term),
+  Term = nice_term(par_tab$term),
   `Odds ratio` = par_tab$odds_ratio,
   `95% CI` = sprintf("%.2f to %.2f", par_tab$or_low, par_tab$or_high),
   `p-value` = fmt_p(par_tab$p_value),
