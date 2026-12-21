@@ -787,7 +787,7 @@ This is an important characteristic of flexible models: using a nonlinear kernel
 
 The positive association with BMI is consistent with the exploratory analysis.
 
-These profiles, like those of the NN below, describe conditional model predictions for one typical profile. They do not measure causal effects, population-average risks or global predictor importance, and no uncertainty intervals were estimated (Section 11).
+These profiles, like those of the NN below, describe conditional model predictions for one typical profile. They do not measure causal effects, population-average risks or global predictor importance, and no uncertainty intervals were estimated (Section 10).
 
 ### Predictive variable importance
 
@@ -865,7 +865,7 @@ For screening, no threshold is needed: adults without a diagnosis are ranked by 
 
 ## Final evaluation
 
-The radial SVM adds modest predictive information over the linear kernel and captures the age-dependent sex contrast and the BMI association without specified terms. Extensive tuning brought little, so complex boundaries are not needed with these predictors. Section 8.6 compares its profiles with those of the GLM, Section 9 tests whether it improves screening over simpler strategies, and Section 11 lists the limitations shared by all models.
+The radial SVM adds modest predictive information over the linear kernel and captures the age-dependent sex contrast and the BMI association without specified terms. Extensive tuning brought little, so complex boundaries are not needed with these predictors. Section 8.6 compares its profiles with those of the GLM, Section 9 tests whether it improves screening over simpler strategies, and Section 10 lists the limitations shared by all models.
 
 # Neural network (NN)
 
@@ -1208,7 +1208,7 @@ show_fig("fig_nn_profile_comparison.png")
 
 The flexible models were meant to find patterns that the GLM misses. For the same typical adult, their profiles have the same shapes as those of the selected GLM. The largest gaps to the GLM (over age `r rp_fmt(pc_gap(pc_age,"SVM"),1)` percentage points for the SVM and `r rp_fmt(pc_gap(pc_age,"NN"),1)` for the NN; over BMI `r rp_fmt(pc_gap(pc_bmi,"SVM"),1)` and `r rp_fmt(pc_gap(pc_bmi,"NN"),1)`) are shifts in level for this one profile, mainly lower SVM probabilities in middle age and at moderate BMI, not different patterns. All four classifiers learn that women overtake men with age (from age `r pc_cross("GLM")` in the GLM, `r pc_cross("GAM")` in the GAM, `r pc_cross("SVM")` in the SVM and `r pc_cross("NN")` in the NN), which the GLM captures with its single age-by-sex term. The growing diabetes contrast of the NN corresponds to the age-by-diabetes interaction, which was tested for the GLM by CV and not kept (Section 5). The flexible models therefore confirm the GLM's structure rather than add to it.
 
-A small regularised NN captures nonlinear relationships and the age-dependent sex contrast; regularisation is essential against overfitting, and age, BMI, race/ethnicity and diabetes drive its predictions. Section 9 tests whether this improves screening over simpler strategies, and Section 11 lists the limitations shared by all models.
+A small regularised NN captures nonlinear relationships and the age-dependent sex contrast; regularisation is essential against overfitting, and age, BMI, race/ethnicity and diabetes drive its predictions. Section 9 tests whether this improves screening over simpler strategies, and Section 10 lists the limitations shared by all models.
 
 
 # Recommendation for the screening programme
@@ -1364,18 +1364,6 @@ kt(tab, row.names = FALSE,
 3. **Use the GLM with splines and the age-by-sex interaction to understand risk.** It predicts the diagnosis as well as the GAM, SVM and NN, reads as odds ratios and probability curves, and fits in seconds with the same result every time. It shows who is at higher risk at the same age (higher BMI, diabetes, non-Hispanic Black adults), which can guide where invitations are promoted.
 4. **Keep the flexible models as a check, not as a tool.** Two flexible models found no important pattern that the GLM missed.
 
-# Conclusions
-
-```{r concl-load, include=FALSE}
-# Uses the objects created in the comp-load chunk of Section 9
-glm_ext20 <- p20[p20$model == "GLM (splines + age by sex)", ]
-```
-
-**For the client.** Ranking undiagnosed adults by age is the most practical way to build the invitation list: it finds `r f1(age20$per100 / age20$per100_random)` times as many adults with high pressure as random invitations, no model does clearly better, and the only candidate gain needs an examination and a blood test. The models remain valuable for understanding who is at risk (Section 9.3). We recommend three next steps: a small pilot that invites by age and records who attends and who is newly diagnosed; a check of invitation and detection rates by ethnic group before any model-based list is used; and a repeat of the analysis with the survey weights and a more recent NHANES cycle.
-
-**What we learned from the methods.** Five methods of very different flexibility reach almost the same performance (test AUC `r f3(min(m$auc))` to `r f3(max(m$auc))`): with these 12 predictors, the information in the data, not the choice of method, sets the limit. Cross-validation kept the simpler candidate whenever a gain was within noise; the age-by-sex interaction was the only addition kept, clearly supported only for measured pressure. The GAM confirmed the shapes used by the GLM and removed cholesterol and sleep, while the SVM and NN needed regularisation to avoid overfitting and found no pattern that the GLM missed. The most important choice was the target, not the method. The classifiers learn who has been diagnosed, which partly reflects who sees a doctor; the linear model learns measured pressure. For finding undetected high pressure, the model trained on measured pressure ranked best, and dropping BMI, which predicts the diagnosis but hardly the pressure, did not hurt the GLM (`r f1(q_glm$per100)` against `r f1(glm_ext20$per100)` per 100). A model is only as useful as the match between what it learns and what the client needs.
-
-
 
 # What the model can and cannot do
 
@@ -1422,10 +1410,20 @@ cross_nn  <- cross_age_lim("effects_nn_age_sex.csv")
 - **Screening and fairness.** The screening result is a retrospective simulation with `r n_elev_pool` undiagnosed adults with high pressure (only `r n_elev` in the test rows alone), mostly uses models trained on the diagnosis, and assumes that everyone invited attends. Race and ethnicity change the predictions, and performance by subgroup was not checked.
 - **Clinical use.** The models only support the planner's priorities.
 
+# Conclusions
+
+```{r concl-load, include=FALSE}
+# Uses the objects created in the comp-load chunk of Section 9
+glm_ext20 <- p20[p20$model == "GLM (splines + age by sex)", ]
+```
+
+**For the client.** Ranking undiagnosed adults by age is the most practical way to build the invitation list: it finds `r f1(age20$per100 / age20$per100_random)` times as many adults with high pressure as random invitations, no model does clearly better, and the only candidate gain needs an examination and a blood test. The models remain valuable for understanding who is at risk (Section 9.3). We recommend three next steps: a small pilot that invites by age and records who attends and who is newly diagnosed; a check of invitation and detection rates by ethnic group before any model-based list is used; and a repeat of the analysis with the survey weights and a more recent NHANES cycle.
+
+**What we learned from the methods.** Five methods of very different flexibility reach almost the same performance (test AUC `r f3(min(m$auc))` to `r f3(max(m$auc))`): with these 12 predictors, the information in the data, not the choice of method, sets the limit. Cross-validation kept the simpler candidate whenever a gain was within noise; the age-by-sex interaction was the only addition kept, clearly supported only for measured pressure. The GAM confirmed the shapes used by the GLM and removed cholesterol and sleep, while the SVM and NN needed regularisation to avoid overfitting and found no pattern that the GLM missed. The most important choice was the target, not the method. The classifiers learn who has been diagnosed, which partly reflects who sees a doctor; the linear model learns measured pressure. For finding undetected high pressure, the model trained on measured pressure ranked best, and dropping BMI, which predicts the diagnosis but hardly the pressure, did not hurt the GLM (`r f1(q_glm$per100)` against `r f1(glm_ext20$per100)` per 100). A model is only as useful as the match between what it learns and what the client needs.
 
 # Use of generative AI
 
-LLMs were used to support structuring, drafting, language refinement and methodological discussion. All content, methodological choices, and conclusions were reviewed, adapted, and approved by the authors. They were most useful for wording and code structure and least reliable on statistical details. Every number, method and interpretation was checked against our own R output.
+LLMs were used to support structuring, language refinement, explaining concepts and drafting & debugging R code. They were most useful for wording, shortening text and code structure. In a few instances they were less reliable on specific statistical details or missed the context of our project. LLM drafts also tended to be long, so we adjusted and shortened them. Every number, method and interpretation was checked against our own R output, and all content, methodological choices and conclusions were reviewed, adapted and approved by the authors.
 
 # Who led which model
 
