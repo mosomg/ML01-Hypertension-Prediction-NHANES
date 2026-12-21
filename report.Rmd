@@ -190,7 +190,7 @@ The 1,945 excluded adults resemble the included ones in age, hypertension share 
 
 ## Variables
 
-The outcome for the classifiers is diagnosed hypertension, taken from the question "Have you ever been told by a doctor that you have hypertension?". The linear model uses measured SBP, the mean of the available oscillometric readings. There are 12 predictors:
+The outcome for the classifiers is diagnosed hypertension, taken from the question "Have you ever been told by a doctor that you have hypertension?". The LM uses measured SBP, the mean of the available oscillometric readings. There are 12 predictors:
 
 ```{r variables-table}
 vars <- data.frame(
@@ -254,7 +254,7 @@ bmi_un  <- lu[lu$sample == "untreated"    & lu$term == "bmi", ]
 show_fig("fig_sbp_by_diagnosis.png")
 ```
 
-46% of adults with a diagnosis measure below 130 mmHg, and 11% of adults without a diagnosis measure 140 mmHg or higher. Of the diagnosed adults, `r pct0(share_treated)` take antihypertensive medicine, yet those without medicine measure below 130 mmHg even more often (`r pct0(below_untr)` against `r pct0(below_tr)`). Treatment alone therefore does not explain the overlap: a diagnosis may rest on earlier or borderline readings, and a single visit's measurement varies. The two responses measure different things, so the linear model is fitted to SBP and the classifiers to the diagnosis.
+46% of adults with a diagnosis measure below 130 mmHg, and 11% of adults without a diagnosis measure 140 mmHg or higher. Of the diagnosed adults, `r pct0(share_treated)` take antihypertensive medicine, yet those without medicine measure below 130 mmHg even more often (`r pct0(below_untr)` against `r pct0(below_tr)`). Treatment alone therefore does not explain the overlap: a diagnosis may rest on earlier or borderline readings, and a single visit's measurement varies. The two responses measure different things, so the LM is fitted to SBP and the classifiers to the diagnosis.
 
 ## Age and sex
 
@@ -280,7 +280,7 @@ Adults with no vigorous activity have the highest share (43%), against 14% to 29
 show_fig("fig_weak_predictors.png")
 ```
 
-Income ratio and sleep carry almost no unadjusted signal. Only cholesterol shows a pattern: a higher share at low cholesterol, where few people are. This may reflect cholesterol-lowering medicine, common among people treated for hypertension but not in our data. The GAM tests whether these shapes survive adjustment. Sleep apnoea, a major cause of hypertension, is not recorded, so a weak sleep effect is expected.
+Only cholesterol shows a pattern: a higher share at low cholesterol, where few people are. This may reflect cholesterol-lowering medicine, common among people treated for hypertension but not in our data. The GAM tests whether these shapes survive adjustment. Sleep apnoea, a major cause of hypertension, is not recorded, so a weak sleep effect is expected.
 
 ## Categorical predictors
 
@@ -288,7 +288,7 @@ Income ratio and sleep carry almost no unadjusted signal. Only cholesterol shows
 show_fig("fig_prevalence_by_group.png")
 ```
 
-Diabetes shows the largest difference (about 70% against 32%), followed by race and ethnicity (about 48% for non-Hispanic Black adults and 23% for Mexican American adults). Former smokers and non-drinkers also look high, but they are older on average, so these unadjusted shares overstate their effect. An age-by-diabetes interaction was tested but not supported by cross-validation, so the models keep one diabetes effect.
+Diabetes shows the largest difference (about 70% against 32%), followed by race and ethnicity (about 48% for non-Hispanic Black adults and 23% for Mexican American adults). Former smokers and non-drinkers also look high, but they are older on average, so these unadjusted shares overstate their effect.
 
 ## Measured SBP
 
@@ -296,7 +296,7 @@ Diabetes shows the largest difference (about 70% against 32%), followed by race 
 show_fig("fig_sbp_vs_predictors.png")
 ```
 
-SBP rises with age for both sexes, but much more steeply for women: they start more than 10 mmHg below men at age 20 and end higher at 80. Against BMI the curves are nearly flat; among women they fall at very high BMI, where few people are and the band is wide. Cholesterol shows a slight rise, and income and sleep are flat. These unadjusted patterns match the linear model: a strong age effect that differs by sex, a weak BMI effect and a small cholesterol effect.
+SBP rises with age for both sexes, but much more steeply for women: they start more than 10 mmHg below men at age 20 and end higher at 80. Against BMI the curves are nearly flat; among women they fall at very high BMI, where few people are and the band is wide. Cholesterol shows a slight rise, and income and sleep are flat. These unadjusted patterns match the LM: a strong age effect that differs by sex, a weak BMI effect and a small cholesterol effect.
 
 ## Relationships between the variables
 
@@ -304,7 +304,7 @@ SBP rises with age for both sexes, but much more steeply for women: they start m
 show_fig("fig_correlations.png")
 ```
 
-Waist circumference and BMI correlate at 0.91. Using both would make the coefficients unstable, so waist is not a predictor. Age has the strongest link to SBP (0.45), BMI almost none (0.05).
+Waist circumference and BMI correlate at 0.91, the reason waist is not a predictor (Section 2.2). Age has the strongest link to SBP (0.45), BMI almost none (0.05).
 
 \needspace{18\baselineskip}
 
@@ -321,7 +321,7 @@ kt(t1, long = TRUE, caption = "Characteristics of the training rows by hypertens
 ## What the exploration decided
 
 - All outliers stay in the data: they are physiologically plausible, and removing them would make the models look better than they are.
-- Waist is excluded as a predictor; the age-by-sex, age-by-diabetes and BMI-by-age interactions are tested by cross-validation, not assumed.
+- Waist circumference and BMI correlate at 0.91, the reason waist is not a predictor (Section 2.2). Age has the strongest link to SBP (0.45), BMI almost none (0.05).
 
 # Linear model
 
@@ -457,7 +457,7 @@ kt(pair_tab(glm_pair, sel_glm),
 
 Predicting 37.8% for everyone gives an AUC of 0.50 and a log loss of 0.663. The base model reaches an AUC of 0.791 and a log loss of 0.530, and the extended model with splines and the age-by-sex interaction reaches 0.799 and 0.5225. Flexibility adds little: as the GAM confirms, flexible models on these predictors land near an AUC of 0.80, the information the predictors seem to carry.
 
-As for the linear model, we read the other predictors from the base model, where each has a single odds ratio.
+As for the LM, we read the other predictors from the base model, where each has a single odds ratio.
 
 ```{r glm-coef}
 glm_coef <- read.csv("results/coef_glm_base.csv")
@@ -538,7 +538,7 @@ kt(sm_tab, digits = 2,
 show_fig("fig_gam_smooths.png")
 ```
 
-Risk rises with age for both sexes, flattening for men after about 60 and rising more steeply for women, who start lower and end higher: the age-by-sex pattern of the GLM. BMI rises clearly up to about 30 kg/m2 and then plateaus; the wide band above 50 reflects few participants, so we do not interpret the tail. Total cholesterol and sleep duration are flat at zero (effective df `r sprintf("%.2f", gam_sm$edf[gam_sm$term == "s(cholesterol)"])` and `r sprintf("%.2f", gam_sm$edf[gam_sm$term == "s(sleep)"])`): after adjustment they carry no usable information, so the high share at low cholesterol in the exploration reflected other traits of those adults, such as age. The curves are moderate (effective df 2 to 3.2), and the basis-size check showed no sign of too restricted smooths: every effective df is far below its basis dimension.
+Risk rises with age for both sexes, flattening for men after about 60 and rising more steeply for women, who start lower and end higher: the age-by-sex pattern of the GLM. BMI rises clearly up to about 30 kg/m2 and then plateaus; the wide band above 50 reflects few adults, so we do not interpret the tail. Total cholesterol and sleep duration are flat at zero (effective df `r sprintf("%.2f", gam_sm$edf[gam_sm$term == "s(cholesterol)"])` and `r sprintf("%.2f", gam_sm$edf[gam_sm$term == "s(sleep)"])`): after adjustment they carry no usable information, so the high share at low cholesterol in the exploration reflected other traits of those adults, such as age. The curves are moderate (effective df 2 to 3.2), and the basis-size check showed no sign of too restricted smooths: every effective df is far below its basis dimension.
 Because the response is binary, the residuals cannot be normal, so the QQ and residual-versus-fitted plots we use for the linear model are not informative here. We judge the fit of the GAM by its cross-validated log loss and Brier score instead (table above).
 
 ## Parametric terms
