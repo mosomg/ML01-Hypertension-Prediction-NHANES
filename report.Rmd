@@ -1425,12 +1425,17 @@ glm_ext20 <- p20[p20$model == "GLM (splines + age by sex)", ]
 
 LLMs were used to support structuring, language refinement, explaining concepts and drafting & debugging R code. They were most useful for wording, shortening text and code structure. In a few instances they were less reliable on specific statistical details or missed the context of our project. LLM drafts also tended to be long, so we adjusted and shortened them. Every number, method and interpretation was checked against our own R output, and all content, methodological choices and conclusions were reviewed, adapted and approved by the authors.
 
-# Who led which model
+# Who led what
 
-| Model | Lead |
+| Part | Lead |
 |---|---|
+| Data preparation and exploratory analysis | Michele Mogos |
 | Linear model, binomial GLM and GAM | Michele Mogos |
-| SVM, Neural Network | Esteban Pena |
+| Support vector machine (SVM) | Esteban Pena |
+| Neural network (NN) | Esteban Pena |
+| Model comparison, recommendations and conclusions, report | Joint work |
+
+The group has two members because a third member left the programme before the project work started; the lecturer was informed by email on 23.11.2026.
 
 # References {-}
 
