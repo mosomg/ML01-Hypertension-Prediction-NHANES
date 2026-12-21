@@ -496,7 +496,7 @@ auc_glm <- glm_cv$auc[glm_cv$model == "ext_age_sex"]
 
 ## Model and choices
 
-The GAM uses the same 12 predictors as the GLM. Age, BMI, total cholesterol and sleep duration enter as penalised smooth terms (cubic regression splines with shrinkage, estimated by REML), so a term with no signal can be shrunk to zero. The other predictors stay parametric; vigorous days stay linear (values 0 to 7). On the shared folds we compared a GAM with one age curve and one with a separate age curve per sex, with the same rule as for the GLM (simplest candidate within 0.001 log loss of the best).
+The GAM uses the same 12 predictors as the GLM. Age, BMI, total cholesterol and sleep duration enter as penalised smooth terms (cubic regression splines with shrinkage, estimated by REML with the R package mgcv; Wood, 2017), so a term with no signal can be shrunk to zero. The other predictors stay parametric; vigorous days stay linear (values 0 to 7). On the shared folds we compared a GAM with one age curve and one with a separate age curve per sex, with the same rule as for the GLM (simplest candidate within 0.001 log loss of the best).
 
 ## Cross-validated performance
 
@@ -681,7 +681,7 @@ stopifnot(
 
 ## Model specification and tuning
 
-The SVM separates the two classes by a boundary that maximises the margin between them while allowing some errors; the observations that define the boundary are the support vectors. We use `e1071::svm()` with soft-margin classification and probability estimates. Categorical predictors enter through the formula's design matrix, and scaling is estimated within each training fold to prevent leakage.
+The SVM separates the two classes by a boundary that maximises the margin between them while allowing some errors; the observations that define the boundary are the support vectors. We use `e1071::svm()` (Meyer et al., `r format(packageDate("e1071"), "%Y")`) with soft-margin classification and probability estimates. Categorical predictors enter through the formula's design matrix, and scaling is estimated within each training fold to prevent leakage.
 
 We compare a linear kernel with the radial basis function (RBF) kernel
 
@@ -1039,7 +1039,7 @@ The nonlinear hidden activations allow the network to learn curved relationships
 
 Full one-hot encoding transforms the six categorical predictors into 21 binary indicators, avoiding artificial numerical distances between categories. Together with six numerical predictors, the network has 27 inputs. Numerical predictors are standardised within each CV training fold to prevent information leakage; indicators remain on the 0/1 scale.
 
-Models are fitted using R's `nnet` package with binary cross-entropy, L2 weight decay and BFGS optimisation. Cross-entropy penalises confident incorrect predictions, while weight decay discourages large weights and controls model complexity.
+Models are fitted using R's `nnet` package (Venables and Ripley, 2002) with binary cross-entropy, L2 weight decay and BFGS optimisation. Cross-entropy penalises confident incorrect predictions, while weight decay discourages large weights and controls model complexity.
 
 We evaluate 1, 2, 3 and 5 hidden neurons combined with decay values of 0, 0.001, 0.01, 0.1, 1 and 10. Because the optimisation objective is non-convex, three independently initialised networks are fitted per configuration and fold, and their predicted probabilities are averaged. Fits reaching the 600-iteration limit are continued once. Selection minimises pooled OOF log loss among fully converged configurations.
 
@@ -1296,8 +1296,6 @@ stopifnot(nrow(tc) == 6L, nrow(tp) == 4L, nrow(p20) == 10L, nrow(s20t) == 8L, nr
           length(unique(paste(sp$budget, sp$sbp_cutoff))) == 6L, nrow(best_b) == 1L)
 ```
 
-All classifiers use the same 12 predictors, training rows and folds, and were tuned on the training rows only. The `r n_test` test rows were used once, for this chapter.
-
 ## Which model predicts best
 
 All classifiers use the same 12 predictors, training rows and folds, and were tuned on the training rows only. The `r n_test` test rows were used once, for this section.
@@ -1353,6 +1351,20 @@ kt(tab, row.names = FALSE,
 
 
 **No model clearly beats inviting the oldest first.** At a 20% budget, the age rule finds `r f1(age20$per100)` adults with high pressure per 100 invitations, `r f1(age20$per100 / age20$per100_random)` times as many as random invitations (`r f1(age20$per100_random)` per 100), and reaches `r pc0(age20$coverage)` of them. The best model, the `r txt(best20$model)`, finds `r f1(best20$per100)` per 100; its difference to the age rule is `r sprintf("%+.1f", best_b$diff)` per 100 (bootstrap 95% interval `r sprintf("%+.1f", best_b$diff_low)` to `r sprintf("%+.1f", best_b$diff_high)`), and `r if (all(sb$diff_low[sb$model %in% SCR_MODELS] < 0 & sb$diff_high[sb$model %in% SCR_MODELS] > 0)) "every model's interval includes zero" else "not every model's interval includes zero"`. `r if (best20$model == "LM (splines + age by sex)") "That the best ranking comes from the LM is no accident: it is the only model trained on measured pressure, the planner's actual target, while the classifiers learn the diagnosis." else ""` Across all six scenarios (10, 20 or 30% invited; 130 or 140 mmHg), the best model finds at most `r f1(max_gap)` more adults per 100 invitations than the age rule. The SVM and NN were tuned on these same OOF predictions, which can only flatter them, and still do not beat age. Adding sex to age changes almost nothing.
+
+```{r comp-screening-fig, fig.width=6.5, fig.height=2.4, out.width="65%", fig.pos="!htb", fig.cap="Difference from inviting the oldest first: adults with measured pressure of 140 mmHg or more found per 100 invited, 20 percent invited (pooled rows), with bootstrap 95 percent intervals. Every interval crosses the dashed zero line."}
+library(ggplot2)
+fd <- sb[sb$model != "Age only", ]
+fd$label <- unname(SCR_LABELS[fd$model])
+fd$label <- factor(fd$label, levels = fd$label[order(fd$diff)])
+ggplot(fd, aes(diff, label)) +
+  geom_vline(xintercept = 0, linetype = 2, colour = "grey50") +
+  geom_errorbar(aes(xmin = diff_low, xmax = diff_high), orientation = "y",
+                width = 0.25, colour = "#0072B2") +
+  geom_point(size = 2, colour = "#0072B2") +
+  labs(x = "Difference from 'oldest first' (found per 100 invited)", y = NULL) +
+  theme_minimal(base_size = 10)
+```
 
 **What a short questionnaire and examination data add.** The questionnaire-only GLM finds `r f1(q_glm$per100)` per 100 (`r d_txt("GLM, questionnaire only")` against the age rule) and the questionnaire-only LM `r f1(q_lm$per100)` (`r d_txt("LM, questionnaire only")`). The LM with BMI and cholesterol finds `r f1(lm_full$per100)` (`r d_txt("LM (splines + age by sex)")`). Information beyond age therefore helps little for ranking, and the only candidate gain needs examination data.`r if (q_glm$per100 >= p20$per100[p20$model == "GLM (splines + age by sex)"]) " Dropping BMI and cholesterol does not hurt the GLM's ranking; if anything it helps. This matches the LM in Section 4: BMI hardly changes measured pressure, so it helps to predict who has been diagnosed, but not who has high pressure without knowing it." else ""`
 
@@ -1438,7 +1450,7 @@ LLMs were used to support structuring, language refinement, explaining concepts 
 
 The group has two members because a third member left the programme before the project work started; the lecturer was informed by email on 23.11.2026.
 
-# References {-}
+# References
 
 Centers for Disease Control and Prevention, National Center for Health Statistics (CDC/NCHS). *National Health and Nutrition Examination Survey Data, 2017 to 2018.* Hyattsville, MD: US Department of Health and Human Services; 2020. https://wwwn.cdc.gov/nchs/nhanes/continuousnhanes/default.aspx?BeginYear=2017
 
@@ -1446,3 +1458,8 @@ Fryar CD, Kit B, Carroll MD, Afful J. *Hypertension prevalence, awareness, treat
 
 Meister D. *Artificial neural networks* [lecture slides]. Applied Machine Learning and Predictive Modelling 1, HS26, 22 October; 2026.
 
+Meyer D, Dimitriadou E, Hornik K, Weingessel A, Leisch F. *e1071: Misc Functions of the Department of Statistics, Probability Theory Group (Formerly: E1071), TU Wien.* R package version `r packageVersion("e1071")`; `r format(packageDate("e1071"), "%Y")`. https://CRAN.R-project.org/package=e1071
+
+Venables WN, Ripley BD. *Modern Applied Statistics with S.* 4th ed. New York: Springer; 2002.
+
+Wood SN. *Generalized Additive Models: An Introduction with R.* 2nd ed. Boca Raton, FL: Chapman and Hall/CRC; 2017.
