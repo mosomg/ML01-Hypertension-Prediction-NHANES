@@ -1,6 +1,6 @@
 # 09_gam.R
 # GAM (generalized additive model) for diagnosed hypertension.
-# Decision log row 14: smooth terms for age, BMI, cholesterol and sleep;
+# Decision log row 13: smooth terms for age, BMI, cholesterol and sleep;
 # the other predictors stay parametric; vigorous days stay linear.
 # Two candidates, compared by 5-fold CV on the fixed folds (training rows only):
 #   gam_base    : smooths, no interaction

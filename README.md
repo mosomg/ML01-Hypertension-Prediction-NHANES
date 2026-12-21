@@ -2,6 +2,7 @@
 
 Group work for Applied Machine Learning and Predictive Modelling 1 (MPM02), HS26, HSLU.
 Authors: Michele Mogos, Esteban Pena.
+The group has two members because a third member left the programme before the project work started; the lecturer was informed by email on 23.11.2026.
 
 ## Context
 A county health department can invite only part of its adults for a free blood-pressure
@@ -26,11 +27,12 @@ PAQ_J (physical activity), SLQ_J (sleep).
 |---|---|
 | Mogos_Pena_report.pdf | The report (29 pages) |
 | report.Rmd | Source of the report; it only reads saved results and fits no model |
-| packages.R | Installs and loads the R packages used |
+| packages.R | Installs the R packages used |
 | R/ | Analysis scripts, run in numeric order (table below) |
 | data/raw/ | NHANES raw files |
 | data/processed/ | Cleaned data: all adults, analytic sample, model data with train/test split, sample-flow counts |
-| docs/ | Variable check against the NHANES codebooks |
+| docs/decision_log.md | The main analysis decisions and their reasons; scripts cite its row numbers |
+| docs/variable_check.txt | Variable check against the NHANES codebooks |
 | results/ | Saved tables, predictions, models and figures (below) |
 
 ## Scripts (R/)
@@ -66,11 +68,11 @@ PAQ_J (physical activity), SLQ_J (sleep).
 | svm_*.csv, nn_*.csv, nn_*.txt, scaling_values.csv | SVM and NN details (thresholds, importance, encoding, session info) |
 | test_*.csv | Final results on the test rows |
 | screening_pooled*.csv | Screening results with bootstrap intervals |
+| session_info.txt | R and package versions used |
 | models/ | Fitted final models (.rds) |
 | figures/ | Exploratory figures; figures/report/ holds the figures used in the report |
 
 ## How to reproduce
-1. Open the project folder in R and run packages.R.
+1. Open the project folder in R and run packages.R. Rendering the PDF also needs LaTeX: if you have none, run tinytex::install_tinytex() once.
 2. Run the scripts in R/ in numeric order (00_theme.R and functions.R are loaded by the others).
 3. Render the report: rmarkdown::render("report.Rmd", output_format = "pdf_document")
-

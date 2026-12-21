@@ -344,7 +344,7 @@ show_fig("fig_lm_residual_fitted.png")
 ```
 
 ```{r cv-load, include=FALSE}
-# Selected models (script 08_lm_glm.R, decision log row 26): the simplest candidate
+# Selected models (script 08_lm_glm.R, decision log row 15): the simplest candidate
 # within 0.0005 RMSE (LM, log scale) or 0.001 log loss (GLM) of the best.
 lm_cv  <- read.csv("results/cv_lm_models.csv")
 glm_cv <- read.csv("results/cv_glm_models.csv")

@@ -1,7 +1,7 @@
 # 07_model_data.R
 # Builds the model-ready data set from the frozen analytic.rds (run after 04_split.R).
 # 1. Checks columns and types
-# 2. Decides whether the LM response is sbp or log(sbp) (decision log row 13)
+# 2. Decides whether the LM response is sbp or log(sbp) (decision log row 11)
 # 3. Saves data/processed/model_data.rds and the scaling values for NN and SVM
 # Run from the project folder:  source("R/07_model_data.R")
 
@@ -35,7 +35,7 @@ print(sapply(d[, setdiff(needed, c("SEQN", "set", "fold"))], class))
 cat_vars <- c("sex", "race", "education", "smoking", "alcohol", "diabetes")
 for (v in cat_vars) d[[v]] <- factor(d[[v]])
 
-# Decision log row 24: NH White (largest group) is the reference level for race
+# Decision log row 12: NH White (largest group) is the reference level for race
 d$race <- relevel(d$race, ref = "NH White")
 stopifnot("Race reference level was not set to NH White" =
             levels(d$race)[1] == "NH White")

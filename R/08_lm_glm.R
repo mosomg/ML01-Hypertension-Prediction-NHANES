@@ -2,12 +2,12 @@
 # Workstream A: linear model (on log systolic pressure) and binomial GLM.
 # Everything here uses TRAINING rows only; the test set is not touched.
 #
-# Models (decision log rows 13 to 15, 18, 19, 24 to 27):
+# Models (decision log rows 11 to 15):
 #   LM : base (all predictors linear) and extended (splines + interactions kept only if CV improves)
 #   GLM: base (all predictors linear) and extended (same terms as the extended LM)
 # Interactions tested: age x sex, age x diabetes, bmi x age (and all three together).
 # Selection rule: the simplest candidate whose CV score is within a small margin
-# of the best one (refined after the first run, see decision log row 26).
+# of the best one (refined after the first run, see decision log row 15).
 #
 # Run from the project folder:  source("R/08_lm_glm.R")
 
@@ -143,7 +143,7 @@ write.csv(glm_coef, "results/coef_glm_base.csv", row.names = FALSE)
 cat("\n=== GLM base: odds ratios with 95% confidence intervals ===\n")
 print(glm_coef, digits = 3, row.names = FALSE)
 
-# ---- Influential points of the base LM (decision log row 12: outliers are kept) ----
+# ---- Influential points of the base LM (decision log row 9: outliers are kept) ----
 cd <- cooks.distance(lm_base_fit)
 infl <- data.frame(
   n_train = nrow(train),

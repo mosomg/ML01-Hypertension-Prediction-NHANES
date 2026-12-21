@@ -171,3 +171,6 @@ write.csv(boot_tab, "results/screening_pooled_boot.csv", row.names = FALSE)
 print(boot_tab, digits = 3)
 
 cat("\nSaved results/screening_pooled.csv and results/screening_pooled_boot.csv\n")
+
+# Record R and package versions for the whole project
+writeLines(capture.output(sessionInfo()), "results/session_info.txt")

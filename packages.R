@@ -22,7 +22,8 @@ needed <- c(
   "nnet",       # neural network
   "pROC",       # ROC curves and AUC
   "knitr",      # report
-  "rmarkdown"
+  "rmarkdown",
+  "tinytex"     # LaTeX for the PDF report
 )
 
 missing_pkgs <- setdiff(needed, rownames(installed.packages()))

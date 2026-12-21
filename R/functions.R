@@ -6,7 +6,7 @@
 
 library(pROC)
 
-# The 12 predictors (decision log rows 7 to 9; waist is not a predictor)
+# The 12 predictors (decision log rows 4 and 5; waist is not a predictor)
 PREDICTORS <- c("age", "sex", "race", "education", "income_ratio", "bmi",
                 "cholesterol", "sleep", "vigorous_days", "smoking", "alcohol",
                 "diabetes")
