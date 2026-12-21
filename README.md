@@ -74,8 +74,3 @@ PAQ_J (physical activity), SLQ_J (sleep).
 2. Run the scripts in R/ in numeric order (00_theme.R and functions.R are loaded by the others).
 3. Render the report: rmarkdown::render("report.Rmd", output_format = "pdf_document")
 
-## Who did what
-Michele Mogos did the data preparation and exploratory analysis and led the linear model,
-binomial GLM and GAM; Esteban Pena led the SVM and the neural network. The model comparison,
-the recommendation and the report were joint work.
-The group has two members because a third member left the programme before the project work started; the lecturer was informed by email on 23.11.2026.
