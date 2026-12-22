@@ -147,26 +147,26 @@ age20 <- p20[p20$model == "Age only", ]
 mod20 <- p20[p20$model %in% MODELS_SCR, ]
 best20 <- mod20[which.max(mod20$per100), ]
 best_b <- sb[sb$model == best20$model, ]
-und130 <- subset(sp, model == "Age only" & budget == 0.2 & sbp_cutoff == 130)
+und130 <- subset(sp, model == "Age only" & budget == 0.2 & sbp_cutoff == 130); c20 <- subset(read.csv("results/screening_county.csv"), budget == 0.2 & sbp_cutoff == 140)
 glm_auc <- tce$auc[tce$model == "GLM (splines + age by sex)"]
 f1 <- function(x) sprintf("%.1f", x)
 p0 <- function(x) sprintf("%.0f%%", 100 * x)
-stopifnot(nrow(age20) == 1L, nrow(best_b) == 1L, nrow(und130) == 1L)
+stopifnot(nrow(age20) == 1L, nrow(best_b) == 1L, nrow(und130) == 1L, nrow(c20) == 1L)
 ```
 
 **The question.** A county health department can invite only part of its adults for a free screening, and many adults with hypertension do not know it. Who should be invited first, so that a limited budget finds as many of them as possible?
 
-**The answer: invite the oldest adults first, unless examination data are on record.** Among the `r format(age20$eligible, big.mark = ",")` adults in our data never told by a doctor that they have hypertension, inviting the oldest 20% finds `r f1(age20$per100)` people with measured pressure of 140 mmHg or more per 100 invitations, against `r f1(age20$per100_random)` when invitations are random, and reaches `r p0(age20$coverage)` of all such adults. No model does clearly better (`r f1(min(mod20$per100))` to `r f1(max(mod20$per100))` per 100, all within chance of the age rule), and age needs only a date of birth, no examination or blood test. A short questionnaire (diabetes, smoking and similar) adds little: the best questionnaire-only model reaches `r f1(max(q_glm$per100, q_lm$per100))` per 100. If BMI and blood values are already on record, a model trained on measured pressure reaches `r f1(lm_full$per100)` per 100 (`r d_txt("LM (splines + age by sex)")`), a gain worth testing in a pilot but not proven by our data.
+**The answer: invite the oldest adults without a known diagnosis first.** The county first removes adults with a known diagnosis, from health records where it has them, otherwise with one question on the invitation ("Has a doctor ever told you that you have high blood pressure?"). Among the `r format(age20$eligible, big.mark = ",")` adults in our data never told they have hypertension, inviting the oldest 20% finds `r f1(age20$per100)` people with measured pressure of 140 mmHg or more per 100 invitations, against `r f1(age20$per100_random)` when invitations are random, and reaches `r p0(age20$coverage)` of all such adults. Skipping that first step costs a lot: `r p0(c20$share_diagnosed)` of the oldest adults invited would already have a diagnosis, and the yield would fall to `r f1(c20$per100)` per 100. No model does clearly better than age (`r f1(min(mod20$per100))` to `r f1(max(mod20$per100))` per 100, all within chance), and a longer questionnaire (diabetes, smoking and similar) adds nothing: the best questionnaire-only model reaches `r f1(max(q_glm$per100, q_lm$per100))` per 100. The only model that ranks slightly better is trained on measured pressure instead of the diagnosis (`r f1(lm_full$per100)` per 100, `r d_txt("LM (splines + age by sex)")`), but it needs BMI and a blood test, and its gain is within chance: a lead for a pilot, not a tool.
 
 **What the models add.** At the same age, higher BMI, diabetes and non-Hispanic Black ethnicity go with clearly higher chances of a diagnosis, which can guide where invitations are promoted. The logistic regression (GLM) we recommend for understanding risk ranks an adult with a diagnosis above one without in about `r sprintf("%.0f", 100 * glm_auc)` of 100 pairs, as well as any of the more complex models.
 
-**What to keep in mind.** The models learn from a self-reported diagnosis, which also reflects who sees a doctor. A high reading at one visit is not a diagnosis, so invited adults still need clinical confirmation. The data are a US sample from 2017 to 2018, so a county pilot should come before a full roll-out.
+**What to keep in mind.** The models learn from a self-reported diagnosis, which also reflects who sees a doctor. A high reading at one visit is not a diagnosis, so invited adults still need clinical confirmation. The results assume that adults answer the screening question truthfully and that everyone invited attends. The data are a US sample from 2017 to 2018, so a county pilot should come before a full roll-out.
 
 # Introduction
 
 Hypertension is common, causes no symptoms for years and is a leading risk factor for heart attack and stroke. In US national data from 2021 to 2023, only 59.2% of adults with hypertension (130/80 mmHg or more, or on medication) had ever been told so by a doctor (Fryar et al., 2024). In our data, of the adults never told they have hypertension, `r p0(und130$elevated_total / und130$eligible)` measured 130 mmHg or more at the examination. Finding them requires screening, and a public budget covers only part of the population.
 
-**The client and the question.** Our client is the screening programme of a US county department of public health, whose planners decide each year whom to invite: *"We can only invite part of the adult population for a screening. Who should we invite first?"* We answer with data from the National Health and Nutrition Examination Survey (NHANES) 2017 to 2018: how to rank adults for invitation, and how much a model gains over simpler rules.
+**The client and the question.** Our client is the screening programme of a US county department of public health, whose planners decide each year whom to invite: *"We can only invite part of the adult population for a screening. Who should we invite first?"* Such programmes exist: in England, local councils run the NHS Health Check, which invites adults aged 40 to 74 without known high blood pressure (NHS, 2023). We answer with data from the National Health and Nutrition Examination Survey (NHANES) 2017 to 2018: how to rank adults for invitation, and how much a model gains over simpler rules.
 
 **Note for the reader.** The client is a realistic scenario that gives the analysis a purpose and a reader; the data and all results are real. We apply the five required methods (linear model (LM), binomial generalised linear model (GLM), generalised additive model (GAM), support vector machine (SVM) and neural network (NN)), choose between candidate versions of each by five-fold cross-validation on the training rows, and compare the final models once on a held-out test set. For the client, Section 9 adds two simple baselines (oldest first; age and sex only) and questionnaire-only versions of the GLM and LM (without BMI and cholesterol). These are not extra methods but the checks a client needs: does a model beat a simple rule, and does it work with the data the client has? The R scripts, a README and a decision log are in the submitted zip. Sections 2 to 8 are the technical core; the executive summary and Sections 9 to 11 speak to the client.
 
@@ -1459,6 +1459,8 @@ Fryar CD, Kit B, Carroll MD, Afful J. *Hypertension prevalence, awareness, treat
 Meister D. *Artificial neural networks* [lecture slides]. Applied Machine Learning and Predictive Modelling 1, HS26, 22 October; 2026.
 
 Meyer D, Dimitriadou E, Hornik K, Weingessel A, Leisch F. *e1071: Misc Functions of the Department of Statistics, Probability Theory Group (Formerly: E1071), TU Wien.* R package version `r packageVersion("e1071")`; `r format(packageDate("e1071"), "%Y")`. https://CRAN.R-project.org/package=e1071
+
+NHS. *NHS Health Check.* NHS website; last reviewed 14 August 2023. https://www.nhs.uk/conditions/nhs-health-check/ 
 
 Venables WN, Ripley BD. *Modern Applied Statistics with S.* 4th ed. New York: Springer; 2002.
 
