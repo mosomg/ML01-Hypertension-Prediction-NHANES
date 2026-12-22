@@ -6,11 +6,17 @@ Authors: Michele Mogos, Esteban Pena.
 
 
 ## Context
-A county health department can invite only part of the adult population for a free screening. 
-Using NHANES 2017 to 2018 (3,624 adults aged 20 and over, 12 predictors), we fit a
-linear model for measured systolic blood pressure and four classifiers (binomial GLM, GAM, SVM,
-neural network) for a self-reported hypertension diagnosis. We then test whether any model ranks
-undiagnosed adults for invitation better than simply inviting the oldest first.
+A county health department can invite only part of its adults for a free blood-pressure screening.
+Who should be invited first? The client is a realistic scenario; the data and all results are real.
+Using NHANES 2017 to 2018 (3,624 adults aged 20 and over, 12 predictors), we fit a linear model for
+measured systolic blood pressure and four classifiers (binomial GLM, GAM, SVM, neural network) for a
+self-reported hypertension diagnosis. We then test whether any model ranks adults without a known
+diagnosis better than simply inviting the oldest first.
+
+**Answer:** remove adults with a known diagnosis (from health records, or with one question on the
+invitation), then invite the oldest first. At a 20% budget this finds 27.9 adults with high measured
+pressure per 100 invitations, against 10.8 at random, and no model does clearly better. Without the
+first step, the same rule finds only 10.4 per 100, because 64% of those invited already have a diagnosis.
 
 ## Data source
 National Health and Nutrition Examination Survey (NHANES) 2017 to 2018, US Centers for Disease
@@ -26,7 +32,7 @@ PAQ_J (physical activity), SLQ_J (sleep).
 ## Folders
 | Path | Content |
 |---|---|
-| Mogos_Pena_report.pdf | The report (29 pages) |
+| Mogos_Pena_report.pdf | The report (30 pages) |
 | report.Rmd | Source of the report; it only reads saved results and fits no model |
 | packages.R | Installs the R packages used |
 | R/ | Analysis scripts, run in numeric order (table below) |
@@ -69,7 +75,7 @@ PAQ_J (physical activity), SLQ_J (sleep).
 | svm_*.csv, nn_*.csv, nn_*.txt, scaling_values.csv | SVM and NN details (thresholds, importance, encoding, session info) |
 | test_*.csv | Final results on the test rows |
 | screening_pooled*.csv | Screening results with bootstrap intervals |
-| session_info.txt | R and package versions used |
+| screening_county.csv | County view: oldest first among all adults, contacts needed to fill the slots | session_info.txt | R and package versions used |
 | models/ | Fitted final models (.rds) |
 | figures/ | Exploratory figures; figures/report/ holds the figures used in the report |
 
