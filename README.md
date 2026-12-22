@@ -75,7 +75,8 @@ PAQ_J (physical activity), SLQ_J (sleep).
 | svm_*.csv, nn_*.csv, nn_*.txt, scaling_values.csv | SVM and NN details (thresholds, importance, encoding, session info) |
 | test_*.csv | Final results on the test rows |
 | screening_pooled*.csv | Screening results with bootstrap intervals |
-| screening_county.csv | County view: oldest first among all adults, contacts needed to fill the slots | session_info.txt | R and package versions used |
+| screening_county.csv | County view: oldest first among all adults, contacts needed to fill the slots |
+| session_info.txt | R and package versions used |
 | models/ | Fitted final models (.rds) |
 | figures/ | Exploratory figures; figures/report/ holds the figures used in the report |
 
