@@ -172,5 +172,36 @@ print(boot_tab, digits = 3)
 
 cat("\nSaved results/screening_pooled.csv and results/screening_pooled_boot.csv\n")
 
+
+# ---- 5. What a county can do: oldest first among ALL adults -----------------------
+# A list of birth dates does not show who is diagnosed. Two ways to use it:
+#   (a) invite the oldest adults among everyone (diagnosed adults included);
+#   (b) first remove known diagnoses, from health records or by asking "Has a doctor
+#       ever told you that you have high blood pressure?". This gives the undiagnosed
+#       group analysed above; here we count the contacts needed when asking.
+age_all <- S[["Age only"]]
+county <- do.call(rbind, lapply(c(0.1, 0.2, 0.3), function(budget) {
+  do.call(rbind, lapply(c(130, 140), function(cut) {
+    k_all <- floor(budget * nrow(S))
+    el    <- S$hypertension == 0 & S$sbp >= cut              # undetected high pressure
+    found <- found_at(age_all, el, k_all)
+    diag  <- found_at(age_all, S$hypertension == 1, k_all)   # invited, already diagnosed
+    k_und <- floor(budget * nrow(und))                       # screening slots in (b)
+    ord   <- order(age_all, decreasing = TRUE)
+    contacts <- which(cumsum(S$hypertension[ord] == 0) >= k_und)[1]
+    data.frame(budget = budget, sbp_cutoff = cut, adults = nrow(S),
+               invitations = k_all, found = found, per100 = 100 * found / k_all,
+               per100_random = 100 * mean(el), coverage = found / sum(el),
+               share_diagnosed = diag / k_all,
+               slots = k_und, contacts = contacts, contacts_share = contacts / nrow(S),
+               youngest_contacted = age_all[ord][contacts],
+               undetected_under65 = mean(age_all[el] < 65),
+               undetected_under60 = mean(age_all[el] < 60))
+  }))
+}))
+write.csv(county, "results/screening_county.csv", row.names = FALSE)
+print(subset(county, budget == 0.2), digits = 3)
+
+
 # Record R and package versions for the whole project
 writeLines(capture.output(sessionInfo()), "results/session_info.txt")
